@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/**
+ * Aggregates N-trial sequence-v2 JSONL records into Mean (Min..Max) summary tables
+ * so single-run LLM stochastic variance is averaged out honestly.
+ *
+ * Usage:
+ *   node bench/summarize-runs.mjs <runs-v2.jsonl> [more.jsonl ...]
+ */
+import { readFileSync } from "node:fs";
+
+const files = process.argv.slice(2);
+if (files.length === 0) {
+  console.error("Usage: node bench/summarize-runs.mjs <runs-v2.jsonl> [...]");
+  process.exit(2);
+}
+
+const records = [];
+for (const file of files) {
+  const lines = readFileSync(file, "utf8").split("\n");
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    records.push(JSON.parse(line));
+  }
+}
+
+if (records.length === 0) {
+  console.error("No JSONL records found.");
+  process.exit(1);
+}
+
+function stats(values) {
+  const valid = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+  if (valid.length === 0) return null;
+  const sum = valid.reduce((a, b) => a + b, 0);
+  const mean = sum / valid.length;
+  const min = Math.min(...valid);
+  const max = Math.max(...valid);
+  return { mean, min, max, n: valid.length };
+}
+
+function fmt(s, digits = 1, suffix = "") {
+  if (!s) return "N/A";
+  const m = s.mean.toFixed(digits);
+  if (s.n === 1) return `${m}${suffix}`;
+  const lo = s.min.toFixed(digits);
+  const hi = s.max.toFixed(digits);
+  return `${m}${suffix} (${lo}..${hi})`;
+}
+
+// Group cumulative 3-PR runs by (mode, model, trial) so multi-model JSONL files never collide
+const byGroup = new Map();
+for (const r of records) {
+  const model = r.model ?? "unknown";
+  const key = `${r.mode}\t${model}`;
+  if (!byGroup.has(key)) byGroup.set(key, { mode: r.mode, model, trials: new Map() });
+  const trialMap = byGroup.get(key).trials;
+  if (!trialMap.has(r.trial)) trialMap.set(r.trial, []);
+  trialMap.get(r.trial).push(r);
+}
+
+console.log("# Sequence v2 Multi-Trial Summary (Mean & Min..Max)\n");
+console.log(
+  "| Profile | Model | Trials (`N`) | Turn 1 First-Pass Rate | Rework Turns / Run | Rework Churn (LOC) | Gross Written LOC (incl. rework) | Gross Written KB | Net Prod vs. Test (`test/src`) | Input Tokens | Output Tokens (Thinking) | Files Read / Tools | Wall Time (s) | Cost (USD) | Pre-Commit Audit Catches |",
+);
+console.log("| --- | --- | :---: | :---: | :---: | ---: | ---: | ---: | --- | ---: | ---: | :---: | ---: | ---: | :---: |");
+
+for (const { mode, model, trials: trialMap } of byGroup.values()) {
+  const trialTotals = [];
+  for (const [_trial, rows] of trialMap.entries()) {
+    const t1Pass = rows.reduce((s, r) => s + (r.turn1Passed ?? 0), 0);
+    const t1Tot = rows.reduce((s, r) => s + (r.turn1Total ?? 0), 0);
+    const srcSum = rows.reduce((s, r) => s + (r.srcAdded ?? 0), 0);
+    const testSum = rows.reduce((s, r) => s + (r.testAdded ?? 0), 0);
+    const hasBytes = rows.every((r) => typeof r.grossAddedBytes === "number" && r.grossAddedBytes > 0);
+    const hasReads = rows.some((r) => typeof r.filesRead === "number");
+    const hasTools = rows.some((r) => typeof r.toolCalls === "number");
+    trialTotals.push({
+      t1Rate: t1Tot > 0 ? (t1Pass / t1Tot) * 100 : null,
+      reworkTurns: rows.reduce((s, r) => s + (r.reworkTurns ?? 0), 0),
+      reworkChurn: rows.reduce((s, r) => s + (r.reworkChurn ?? 0), 0),
+      grossAdded: rows.reduce((s, r) => s + (r.grossAddedLoc ?? 0), 0),
+      grossKb: hasBytes ? rows.reduce((s, r) => s + r.grossAddedBytes, 0) / 1024 : null,
+      srcSum,
+      testSum,
+      ratio: srcSum > 0 ? testSum / srcSum : null,
+      inputTokens: rows.reduce((s, r) => s + (r.inputTokens ?? 0), 0),
+      outputTokens: rows.reduce((s, r) => s + (r.outputTokens ?? 0), 0),
+      thinkingTokens: rows.reduce((s, r) => s + (r.thinkingTokens ?? 0), 0),
+      filesRead: hasReads ? rows.reduce((s, r) => s + (r.filesRead ?? 0), 0) : null,
+      toolCalls: hasTools ? rows.reduce((s, r) => s + (r.toolCalls ?? 0), 0) : null,
+      seconds: rows.reduce((s, r) => s + (r.seconds ?? 0), 0),
+      costUsd: rows.reduce((s, r) => s + (r.costUsd ?? 0), 0),
+      defectsCaught: rows.reduce((s, r) => s + (r.defectsCaught ?? 0), 0),
+    });
+  }
+
+  const n = trialTotals.length;
+  const sT1 = stats(trialTotals.map((t) => t.t1Rate));
+  const sRework = stats(trialTotals.map((t) => t.reworkTurns));
+  const sChurn = stats(trialTotals.map((t) => t.reworkChurn));
+  const sGross = stats(trialTotals.map((t) => t.grossAdded));
+  const sKb = stats(trialTotals.map((t) => t.grossKb));
+  const sSrc = stats(trialTotals.map((t) => t.srcSum));
+  const sTest = stats(trialTotals.map((t) => t.testSum));
+  const sRatio = stats(trialTotals.map((t) => t.ratio));
+  const sIn = stats(trialTotals.map((t) => t.inputTokens));
+  const sOut = stats(trialTotals.map((t) => t.outputTokens));
+  const sThink = stats(trialTotals.map((t) => t.thinkingTokens));
+  const sRead = stats(trialTotals.map((t) => t.filesRead));
+  const sTools = stats(trialTotals.map((t) => t.toolCalls));
+  const sSec = stats(trialTotals.map((t) => t.seconds));
+  const sCost = stats(trialTotals.map((t) => t.costUsd));
+  const sDef = stats(trialTotals.map((t) => t.defectsCaught));
+
+  const outCell = sThink && sThink.max > 0 ? `${fmt(sOut, 0)} (think ${fmt(sThink, 0)})` : fmt(sOut, 0);
+  const ioCell = sRead || sTools ? `R:${fmt(sRead, 0)} / T:${fmt(sTools, 0)}` : "N/A";
+
+  console.log(
+    `| **${mode}** | \`${model}\` | ${n} | ${fmt(sT1, 1, "%")} | ${fmt(sRework, 2)} | ${fmt(sChurn, 0)} | ` +
+      `${fmt(sGross, 0)} | ${fmt(sKb, 1)} | +${sSrc?.mean.toFixed(0) ?? 0} src / +${sTest?.mean.toFixed(0) ?? 0} test (${fmt(sRatio, 2, "x")}) | ` +
+      `${fmt(sIn, 0)} | ${outCell} | ${ioCell} | ${fmt(sSec, 0)} | $${fmt(sCost, 4)} | ${fmt(sDef, 1)} |`,
+  );
+}
