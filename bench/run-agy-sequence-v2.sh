@@ -18,6 +18,7 @@ BASE_REF="${3:-HEAD}"
 TRIALS=3
 EFFORT=""
 ISOLATE_GLOBAL=0
+OUT_DIR=""
 
 shift 3 2>/dev/null || shift $# 2>/dev/null || true
 while [ "$#" -gt 0 ]; do
@@ -28,6 +29,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --effort)
       EFFORT="${2:-}"
+      shift 2
+      ;;
+    --out-dir)
+      OUT_DIR="${2:-}"
       shift 2
       ;;
     --isolate-global)
@@ -44,7 +49,7 @@ done
 case "$PROFILE" in
   vanilla|heavy|agent-trunk) ;;
   *)
-    echo "Usage: bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--trials N] [--effort LEVEL] [--isolate-global]" >&2
+    echo "Usage: bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--trials N] [--effort LEVEL] [--out-dir DIR] [--isolate-global]" >&2
     exit 2
     ;;
 esac
@@ -144,11 +149,18 @@ fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 RUN_STAMP="$(date +%Y%m%d-%H%M%S)"
 MODEL_SLUG="$(printf '%s' "$MODEL" | tr -cs 'A-Za-z0-9._-' '-')"
-SUMMARY_DIR="/tmp/bench-v2-agy-${PROFILE}-${MODEL_SLUG}-${RUN_STAMP}"
-mkdir -p "$SUMMARY_DIR"
+if [ -n "$OUT_DIR" ]; then
+  SUMMARY_DIR="$OUT_DIR"
+else
+  SUMMARY_DIR="/tmp/bench-v2-agy-${PROFILE}-${MODEL_SLUG}-${RUN_STAMP}"
+fi
+STREAMS_DIR="${SUMMARY_DIR}/streams"
+mkdir -p "$SUMMARY_DIR" "$STREAMS_DIR"
 JSONL_FILE="${SUMMARY_DIR}/runs-v2.jsonl"
 MD_FILE="${SUMMARY_DIR}/results-v2.md"
-cp "$REPO_ROOT/bench/results-v2.md" "$MD_FILE"
+if [ ! -f "$MD_FILE" ]; then
+  cp "$REPO_ROOT/bench/results-v2.md" "$MD_FILE"
+fi
 
 AGY_ARGS=(--output-format stream-json --dangerously-skip-permissions --print-timeout 25m)
 if [ "$MODEL" != "default" ]; then
@@ -313,6 +325,13 @@ ${po_spec}" "${AGY_ARGS[@]}" ${conv_flag[@]+"${conv_flag[@]}"} > "$stream_rw"
     --jsonl-out "$JSONL_FILE" \
     --append \
     ${extra_args[@]+"${extra_args[@]}"} || true
+
+  local saved_stream
+  for saved_stream in bench/runs/agy-"${PROFILE}"-t"${trial}"-"${task_id}"-*.ndjson; do
+    if [ -f "$saved_stream" ]; then
+      cp "$saved_stream" "$STREAMS_DIR/"
+    fi
+  done
 }
 
 for trial in $(seq 1 "$TRIALS"); do

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { parseAgyStreamList } from "./agy-stream-parser.mjs";
 
 function parseArgs(argv) {
   const out = {};
@@ -227,93 +228,6 @@ function readClaudeJsonList(pathsCsv) {
   return sum;
 }
 
-/**
- * Parse one or more `agy --output-format stream-json` (or `json`) files.
- * Sums per-step DONE `step_update.usage` inside each invocation so resumed sessions
- * never double-count cumulative `result.usage`, and counts exact tool calls & file reads.
- */
-function readAgyStreamList(pathsCsv) {
-  const readTools = new Set([
-    "view_file",
-    "read_file",
-    "find_by_name",
-    "grep_search",
-    "list_dir",
-    "view_file_outline",
-    "view_code_item",
-    "Read",
-    "Grep",
-    "Glob",
-  ]);
-  const paths = pathsCsv
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const sum = {
-    input: 0,
-    cacheCreate: 0,
-    cacheRead: 0,
-    output: 0,
-    thinking: 0,
-    costUsd: 0,
-    seconds: 0,
-    numTurns: 0,
-    filesRead: 0,
-  };
-
-  for (const path of paths) {
-    const text = readFileSync(path, "utf8");
-    let stepUsageFound = false;
-    let fileResult = null;
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      let obj;
-      try {
-        obj = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      // Single JSON envelope (--output-format json)
-      if (!obj.event && obj.usage) {
-        fileResult = obj;
-        continue;
-      }
-      if (obj.event === "step_update" && obj.step_update) {
-        const su = obj.step_update;
-        if (su.state === "DONE") {
-          if (su.step_type === "tool" && su.tool_name) {
-            sum.numTurns += 1;
-            if (readTools.has(su.tool_name)) sum.filesRead += 1;
-          }
-          if (su.usage) {
-            stepUsageFound = true;
-            const rawIn = Number(su.usage.input_tokens ?? 0);
-            const rawCache = Number(su.usage.cache_read_tokens ?? 0);
-            sum.input += rawIn >= rawCache ? rawIn - rawCache : rawIn;
-            sum.cacheRead += rawCache;
-            sum.output += Number(su.usage.output_tokens ?? 0);
-            sum.thinking += Number(su.usage.thinking_tokens ?? 0);
-          }
-        }
-      } else if (obj.event === "result" && obj.result) {
-        fileResult = obj.result;
-      }
-    }
-    if (fileResult) {
-      sum.seconds += Math.round(Number(fileResult.duration_seconds ?? 0));
-      if (!stepUsageFound && fileResult.usage) {
-        const rawIn = Number(fileResult.usage.input_tokens ?? 0);
-        const rawCache = Number(fileResult.usage.cache_read_tokens ?? 0);
-        sum.input += rawIn >= rawCache ? rawIn - rawCache : rawIn;
-        sum.cacheRead += rawCache;
-        sum.output += Number(fileResult.usage.output_tokens ?? 0);
-        sum.thinking += Number(fileResult.usage.thinking_tokens ?? 0);
-      }
-    }
-  }
-  return sum;
-}
-
 const args = parseArgs(process.argv.slice(2));
 const task = args.task;
 const mode = args.mode;
@@ -337,7 +251,7 @@ if (!task || !mode) {
 const metrics = args["claude-json"]
   ? readClaudeJsonList(args["claude-json"])
   : args["agy-stream"]
-    ? readAgyStreamList(args["agy-stream"])
+    ? parseAgyStreamList(args["agy-stream"])
     : {
         input: Number(args.input ?? 0),
         cacheCreate: Number(args["cache-create"] ?? 0),
@@ -398,6 +312,9 @@ const resultsFile = args["results-file"] ?? (isV2 ? "bench/results-v2.md" : "ben
 console.log(grade.log);
 console.log("\nResult Row:");
 console.log(row);
+if (Array.isArray(metrics.modelsObserved) && metrics.modelsObserved.length > 0) {
+  console.log(`Models observed: ${metrics.modelsObserved.join(", ")}`);
+}
 
 if (args.append) {
   appendFileSync(resultsFile, `${row}\n`, "utf8");
@@ -439,6 +356,15 @@ if (args["jsonl-out"]) {
     finalOk: grade.ok,
     defectsCaught: Number(args["defects-caught"] ?? 0),
   };
+  if (Array.isArray(metrics.modelsObserved) && metrics.modelsObserved.length > 0) {
+    record.modelsObserved = metrics.modelsObserved;
+  }
+  if (metrics.modelBreakdown && Object.keys(metrics.modelBreakdown).length > 0) {
+    record.modelBreakdown = metrics.modelBreakdown;
+  }
+  if (Array.isArray(metrics.subagentCalls) && metrics.subagentCalls.length > 0) {
+    record.subagentCalls = metrics.subagentCalls;
+  }
   appendFileSync(args["jsonl-out"], `${JSON.stringify(record)}\n`, "utf8");
   console.log(`Appended JSONL record to ${args["jsonl-out"]}`);
 }

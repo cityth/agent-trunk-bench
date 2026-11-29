@@ -121,3 +121,72 @@ for (const { mode, model, trials: trialMap } of byGroup.values()) {
       `${fmt(sIn, 0)} | ${outCell} | ${ioCell} | ${fmt(sSec, 0)} | $${fmt(sCost, 4)} | ${fmt(sDef, 1)} |`,
   );
 }
+
+// Optional section 2: Per-Actual-Model Breakdown (for Orchestrator / multi-model runs)
+const modelRows = [];
+const subagentRows = [];
+
+for (const { mode, model, trials: trialMap } of byGroup.values()) {
+  const perActual = new Map();
+  let groupTotalSteps = 0;
+  let groupTotalOut = 0;
+  const subCounts = new Map();
+
+  for (const rows of trialMap.values()) {
+    for (const r of rows) {
+      if (r.modelBreakdown && typeof r.modelBreakdown === "object") {
+        for (const [actualModel, st] of Object.entries(r.modelBreakdown)) {
+          if (!perActual.has(actualModel)) {
+            perActual.set(actualModel, { steps: 0, input: 0, cache: 0, output: 0, thinking: 0 });
+          }
+          const acc = perActual.get(actualModel);
+          acc.steps += Number(st.steps ?? 0);
+          acc.input += Number(st.inputTokens ?? 0);
+          acc.cache += Number(st.cacheReadTokens ?? 0);
+          acc.output += Number(st.outputTokens ?? 0);
+          acc.thinking += Number(st.thinkingTokens ?? 0);
+          groupTotalSteps += Number(st.steps ?? 0);
+          groupTotalOut += Number(st.outputTokens ?? 0);
+        }
+      }
+      if (Array.isArray(r.subagentCalls)) {
+        for (const call of r.subagentCalls) {
+          const skey = `${call.role ?? call.toolName ?? "subagent"}\t${call.requestedModel ?? "inherit"}\t${call.actualModel ?? "unspecified"}`;
+          if (!subCounts.has(skey)) subCounts.set(skey, { calls: 0, steps: 0, output: 0 });
+          const sc = subCounts.get(skey);
+          sc.calls += 1;
+          sc.steps += Number(call.steps ?? 0);
+          sc.output += Number(call.outputTokens ?? 0);
+        }
+      }
+    }
+  }
+
+  for (const [actualModel, acc] of [...perActual.entries()].sort((a, b) => b[1].output - a[1].output)) {
+    const stepPct = groupTotalSteps > 0 ? ((acc.steps / groupTotalSteps) * 100).toFixed(1) : "0.0";
+    const outPct = groupTotalOut > 0 ? ((acc.output / groupTotalOut) * 100).toFixed(1) : "0.0";
+    modelRows.push(
+      `| **${mode}** | \`${model}\` | \`${actualModel}\` | ${acc.steps} (${stepPct}%) | ${acc.input.toLocaleString("en-US")} | ${acc.cache.toLocaleString("en-US")} | ${acc.output.toLocaleString("en-US")} (${outPct}%) | ${acc.thinking.toLocaleString("en-US")} |`,
+    );
+  }
+  for (const [skey, sc] of [...subCounts.entries()].sort((a, b) => b[1].calls - a[1].calls)) {
+    const [role, reqModel, actModel] = skey.split("\t");
+    const stepsCell = sc.steps > 0 ? String(sc.steps) : "-";
+    const outCellSub = sc.output > 0 ? sc.output.toLocaleString("en-US") : "-";
+    subagentRows.push(`| **${mode}** | \`${model}\` | ${role} | \`${reqModel}\` | \`${actModel}\` | ${sc.calls} | ${stepsCell} | ${outCellSub} |`);
+  }
+}
+
+if (modelRows.length > 0) {
+  console.log("\n## Observed Model Breakdown (Actual Models Used Across Trials)\n");
+  console.log("| Profile | Requested Model | Actual Model Used | Steps (% share) | Fresh Input | Cache Read | Output (% share) | Thinking |");
+  console.log("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
+  for (const line of modelRows) console.log(line);
+}
+
+if (subagentRows.length > 0) {
+  console.log("\n## Subagent / Audit Dispatch Models\n");
+  console.log("| Profile | Requested Model | Subagent Role / Tool | Requested Subagent Model | Observed Model | Calls | Steps | Output Tokens |");
+  console.log("| --- | --- | --- | --- | --- | ---: | ---: | ---: |");
+  for (const line of subagentRows) console.log(line);
+}
