@@ -10,8 +10,10 @@
 #   bash bench/run-agy-orchestrator-bench.sh [options]
 #
 # Options:
-#   --model <name>             Orchestrator model name/slug (default: "Orchestrator (Neon)")
-#   --compare-baseline <name>  Optional single-model baseline to run in the same session
+#   --model <slug>             Orchestrator model slug from `agy models`
+#                              (default: "gemini-pro-orchestrator-neon";
+#                              also "gemini-pro-orchestrator" for Carbon)
+#   --compare-baseline <slug>  Optional single-model baseline to run in the same session
 #                              (e.g., "gemini-4-neon-high")
 #   --profiles <csv>           Comma-separated profiles (default: "vanilla,agent-trunk")
 #   --trials <N>               Trials per condition (default: 3; use 1 for quick smoke test)
@@ -25,7 +27,7 @@
 #   -h, --help                 Show this help
 set -euo pipefail
 
-ORCH_MODEL="Orchestrator (Neon)"
+ORCH_MODEL="gemini-pro-orchestrator-neon"
 BASELINE_MODEL=""
 PROFILES_CSV="vanilla,agent-trunk"
 TRIALS=3

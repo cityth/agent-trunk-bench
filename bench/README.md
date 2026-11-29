@@ -40,13 +40,13 @@ bash bench/run-agy-sequence-v2.sh agent-trunk gemini-4-neon-high main --trials 3
 **Antigravity Orchestrator × `agent-trunk` combined benchmark (with actual model breakdown & subagent/audit model tracking):**
 ```bash
 # Dry-run check (snapshots `agy --version`, `agy models`, and ~/.gemini state without executing)
-bash bench/run-agy-orchestrator-bench.sh --model "Orchestrator (Neon)" --trials 1 --dry-run
+bash bench/run-agy-orchestrator-bench.sh --model gemini-pro-orchestrator-neon --trials 1 --dry-run
 
-# Run Orchestrator (Neon) across vanilla vs. agent-trunk (use --clean-gemini-dup to avoid ~/.gemini/GEMINI.md duplicate loading)
-bash bench/run-agy-orchestrator-bench.sh --model "Orchestrator (Neon)" --trials 3 --clean-gemini-dup
+# Run Orchestrator (Neon) across vanilla vs. agent-trunk (add --clean-gemini-dup to avoid ~/.gemini/GEMINI.md duplicate loading)
+bash bench/run-agy-orchestrator-bench.sh --model gemini-pro-orchestrator-neon --trials 3
 
 # Optional: compare Orchestrator directly against single-model baseline in the same report
-bash bench/run-agy-orchestrator-bench.sh --model "Orchestrator (Neon)" --compare-baseline gemini-4-neon-high --trials 3 --clean-gemini-dup
+bash bench/run-agy-orchestrator-bench.sh --model gemini-pro-orchestrator-neon --compare-baseline gemini-4-neon-high --trials 3 --clean-gemini-dup
 
 # Inspect actual model handoff timeline & subagent dispatches from preserved raw stream-json logs
 node bench/agy-stream-parser.mjs /tmp/bench-v2-orchestrator-*/agent-trunk-*/streams/*.ndjson
