@@ -52,9 +52,9 @@ bash bench/run-agy-orchestrator-bench.sh --model "Orchestrator (Neon)" --compare
 node bench/agy-stream-parser.mjs /tmp/bench-v2-orchestrator-*/agent-trunk-*/streams/*.ndjson
 ```
 
-**Aggregate multi-model JSONL files (`Mean [Min..Max]` + Observed Model Breakdown):**
+**Aggregate the committed 54-PR multi-model JSONL files (`Mean [Min..Max]` + Observed Model Breakdown):**
 ```bash
-node bench/summarize-runs.mjs bench/runs-claude-v2/*.jsonl bench/runs-agy-v2/*.jsonl
+node bench/summarize-runs.mjs bench/sonnet-*.jsonl bench/opus-*.jsonl bench/gemini-*.jsonl
 ```
 
 ## 4. Published Results
