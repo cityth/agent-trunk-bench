@@ -152,7 +152,11 @@ for (const { mode, model, trials: trialMap } of byGroup.values()) {
       if (Array.isArray(r.subagentCalls)) {
         for (const call of r.subagentCalls) {
           const skey = `${call.role ?? call.toolName ?? "subagent"}\t${call.requestedModel ?? "inherit"}\t${call.actualModel ?? "unspecified"}`;
-          subCounts.set(skey, (subCounts.get(skey) ?? 0) + 1);
+          if (!subCounts.has(skey)) subCounts.set(skey, { calls: 0, steps: 0, output: 0 });
+          const sc = subCounts.get(skey);
+          sc.calls += 1;
+          sc.steps += Number(call.steps ?? 0);
+          sc.output += Number(call.outputTokens ?? 0);
         }
       }
     }
@@ -165,9 +169,11 @@ for (const { mode, model, trials: trialMap } of byGroup.values()) {
       `| **${mode}** | \`${model}\` | \`${actualModel}\` | ${acc.steps} (${stepPct}%) | ${acc.input.toLocaleString("en-US")} | ${acc.cache.toLocaleString("en-US")} | ${acc.output.toLocaleString("en-US")} (${outPct}%) | ${acc.thinking.toLocaleString("en-US")} |`,
     );
   }
-  for (const [skey, count] of [...subCounts.entries()].sort((a, b) => b[1] - a[1])) {
+  for (const [skey, sc] of [...subCounts.entries()].sort((a, b) => b[1].calls - a[1].calls)) {
     const [role, reqModel, actModel] = skey.split("\t");
-    subagentRows.push(`| **${mode}** | \`${model}\` | ${role} | \`${reqModel}\` | \`${actModel}\` | ${count} |`);
+    const stepsCell = sc.steps > 0 ? String(sc.steps) : "-";
+    const outCellSub = sc.output > 0 ? sc.output.toLocaleString("en-US") : "-";
+    subagentRows.push(`| **${mode}** | \`${model}\` | ${role} | \`${reqModel}\` | \`${actModel}\` | ${sc.calls} | ${stepsCell} | ${outCellSub} |`);
   }
 }
 
@@ -180,7 +186,7 @@ if (modelRows.length > 0) {
 
 if (subagentRows.length > 0) {
   console.log("\n## Subagent / Audit Dispatch Models\n");
-  console.log("| Profile | Requested Model | Subagent Role / Tool | Requested Subagent Model | Observed Model | Calls |");
-  console.log("| --- | --- | --- | --- | --- | ---: |");
+  console.log("| Profile | Requested Model | Subagent Role / Tool | Requested Subagent Model | Observed Model | Calls | Steps | Output Tokens |");
+  console.log("| --- | --- | --- | --- | --- | ---: | ---: | ---: |");
   for (const line of subagentRows) console.log(line);
 }

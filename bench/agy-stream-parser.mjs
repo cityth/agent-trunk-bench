@@ -5,17 +5,22 @@
  * Extracts:
  *  - Deduplicated per-step token usage (fresh input, cache_read, output, thinking)
  *  - Exact tool call & file read counts
- *  - Per-actual-model step & token breakdown (`modelBreakdown`, `modelsObserved`)
- *    so Antigravity Orchestrator dynamic handoffs (e.g., Neon/Carbon <-> Hydrogen)
- *    and any subagent model downgrades are visible without guesswork.
- *  - Subagent / audit dispatch records (`subagentCalls`) with requested & observed models.
+ *  - Per-actual-model step & token breakdown (`modelBreakdown`, `modelsObserved`),
+ *    automatically reading local `agy` `transcript.jsonl` files when available
+ *    (`~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`)
+ *    so Orchestrator dynamic handoffs (e.g., `gemini-4-neon-high` <-> `gemini-4-hydrogen-high`)
+ *    are measured accurately even when `stream-json` only emits the wrapper slug.
+ *  - Subagent / audit dispatch records (`subagentCalls`) from both `step_type: "subagent"`
+ *    (`subagent_info.subagents[]`) and tool-style calls, resolving actual subagent models
+ *    and token totals from each subagent's `log_uri` `transcript.jsonl` when present.
  *
  * Also runnable directly as a CLI inspector:
  *   node bench/agy-stream-parser.mjs <stream1.ndjson> [stream2.ndjson ...]
  */
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
-import { pathToFileURL } from "node:url";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const READ_TOOLS = new Set([
   "view_file",
@@ -98,13 +103,118 @@ function addUsageToBucket(bucket, usage) {
   return { freshIn, rawCache, out, think };
 }
 
-function extractSubagentCalls(su, currentModel, streamLabel) {
+function resolveTranscriptPath(conversationId, logUri = null) {
+  if (typeof logUri === "string" && logUri.trim()) {
+    try {
+      const p = logUri.startsWith("file://") ? fileURLToPath(logUri) : logUri;
+      if (existsSync(p)) return p;
+    } catch {
+      // fall through to conversationId lookup
+    }
+  }
+  if (!conversationId) return null;
+  const brainRoots = [
+    process.env.AGY_BRAIN_DIR,
+    join(homedir(), ".gemini", "antigravity-cli", "brain"),
+    join(homedir(), ".gemini", "antigravity", "brain"),
+  ].filter(Boolean);
+  for (const root of brainRoots) {
+    const candidate = join(root, conversationId, ".system_generated", "logs", "transcript.jsonl");
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Parse a local Antigravity `transcript.jsonl` where each model step emits:
+ *   { model, input_tokens, cache_read_tokens, output_tokens, thinking?, ... }
+ */
+export function parseAgyTranscript(transcriptPath) {
+  if (!transcriptPath || !existsSync(transcriptPath)) return null;
+  const breakdown = {};
+  const timeline = [];
+  let matchedSteps = 0;
+
+  const text = readFileSync(transcriptPath, "utf8");
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const model = pickModelString(obj.model, obj.model_name, obj.model_id);
+    if (!model) continue;
+    matchedSteps += 1;
+    const rawIn = Number(obj.input_tokens ?? 0);
+    const rawCache = Number(obj.cache_read_tokens ?? 0);
+    // In agy transcript.jsonl, input_tokens is already fresh (non-cached) or total;
+    // normalize consistently with stream-json (if rawIn >= rawCache and rawCache > 0, keep fresh delta,
+    // except when rawIn < rawCache which confirms input_tokens is already fresh).
+    const freshIn = rawIn >= rawCache ? rawIn - rawCache : rawIn;
+    const out = Number(obj.output_tokens ?? 0);
+    const think = typeof obj.thinking_tokens === "number" ? obj.thinking_tokens : 0;
+    const bucket = ensureBucket(breakdown, model);
+    bucket.steps += 1;
+    bucket.inputTokens += freshIn;
+    bucket.cacheReadTokens += rawCache;
+    bucket.outputTokens += out;
+    bucket.thinkingTokens += think;
+    if (timeline.length === 0 || timeline[timeline.length - 1] !== model) {
+      timeline.push(model);
+    }
+  }
+
+  if (matchedSteps === 0) return null;
+  const models = Object.keys(breakdown).sort();
+  return { breakdown, timeline, models, steps: matchedSteps };
+}
+
+function extractSubagentInfoCalls(su, currentModel, streamLabel) {
+  const subs = su.subagent_info?.subagents;
+  if (!Array.isArray(subs) || subs.length === 0) return [];
+  const calls = [];
+  for (const sub of subs) {
+    const convId = sub.conversation_id ?? null;
+    const logUri = sub.log_uri ?? null;
+    const tPath = resolveTranscriptPath(convId, logUri);
+    const tStats = parseAgyTranscript(tPath);
+    const observedModel = tStats
+      ? tStats.models.join(", ")
+      : extractModelFromObject(sub) ?? (currentModel ? `unreported (parent: ${currentModel})` : "unspecified");
+    const subTotals = tStats
+      ? Object.values(tStats.breakdown).reduce(
+          (acc, s) => ({
+            steps: acc.steps + s.steps,
+            inputTokens: acc.inputTokens + s.inputTokens,
+            cacheReadTokens: acc.cacheReadTokens + s.cacheReadTokens,
+            outputTokens: acc.outputTokens + s.outputTokens,
+          }),
+          { steps: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+        )
+      : null;
+
+    calls.push({
+      stream: streamLabel,
+      toolName: su.tool_name ?? "invoke_subagent",
+      role: String(sub.role ?? sub.type_name ?? "subagent"),
+      typeName: sub.type_name ?? null,
+      conversationId: convId,
+      requestedModel: pickModelString(sub.model, sub.requested_model) ?? "inherit",
+      actualModel: observedModel,
+      ...(subTotals ? { steps: subTotals.steps, inputTokens: subTotals.inputTokens, cacheReadTokens: subTotals.cacheReadTokens, outputTokens: subTotals.outputTokens } : {}),
+    });
+  }
+  return calls;
+}
+
+function extractToolSubagentCalls(su, currentModel, streamLabel) {
   const toolName = su.tool_name ?? su.tool_info?.name ?? "";
   if (!toolName || !SUBAGENT_TOOL_RE.test(toolName)) return [];
 
   const params = su.tool_info?.parameters ?? su.tool_info?.args ?? su.parameters ?? {};
   const outputRaw = su.tool_info?.output ?? su.output ?? "";
-  // Prefer subagent's own model (tool_info fields or output) before falling back to parent step model
   let subagentModel = extractModelFromObject(su.tool_info);
   if (!subagentModel && typeof outputRaw === "string" && outputRaw) {
     const m = /(?:"(?:actual_model|resolved_model|executor_model|model_name|model_id|model)"\s*:\s*"([^"]+)"|Sealed Backend:\s*([^\n]+))/i.exec(
@@ -153,7 +263,6 @@ function mergeResultModelUsage(breakdown, fileResult) {
     if (!map || typeof map !== "object" || Array.isArray(map)) continue;
     const entries = Object.entries(map);
     if (entries.length === 0) continue;
-    // Prefer explicit per-model summary from terminal result when per-step events lacked model attribution
     const onlyUnspecified =
       Object.keys(breakdown).length === 0 ||
       (Object.keys(breakdown).length === 1 && breakdown.unspecified !== undefined);
@@ -194,12 +303,18 @@ export function parseAgyStreamList(pathsInput) {
     perStream: [],
   };
 
+  // Deduplicate parent conversation transcripts across resumed turns (e.g., turn1 + impl)
+  const parentTranscriptBreakdowns = new Map();
+  const seenSubagentKeys = new Set();
+  const streamFallbackBreakdown = {};
+
   for (const path of paths) {
     const text = readFileSync(path, "utf8");
     const label = basename(path);
     let stepUsageFound = false;
     let fileResult = null;
     let activeModel = null;
+    let convId = null;
     const fileBreakdown = {};
     const fileSubagents = [];
     const modelTimeline = [];
@@ -213,8 +328,8 @@ export function parseAgyStreamList(pathsInput) {
         continue;
       }
 
-      // Track init / model-switch events
       if (obj.event === "init") {
+        convId = convId ?? obj.conversation_id ?? obj.init?.conversation_id ?? null;
         const initModel = extractModelFromObject(obj.init) ?? extractModelFromObject(obj);
         if (initModel) activeModel = initModel;
         continue;
@@ -229,7 +344,6 @@ export function parseAgyStreamList(pathsInput) {
         continue;
       }
 
-      // Single JSON envelope (--output-format json)
       if (!obj.event && obj.usage) {
         fileResult = obj;
         const m = extractModelFromObject(obj);
@@ -239,6 +353,7 @@ export function parseAgyStreamList(pathsInput) {
 
       if (obj.event === "step_update" && obj.step_update) {
         const su = obj.step_update;
+        convId = convId ?? su.conversation_id ?? null;
         const stepModel = extractModelFromObject(su) ?? extractModelFromObject(obj) ?? activeModel;
         if (stepModel && stepModel !== activeModel) {
           activeModel = stepModel;
@@ -247,10 +362,21 @@ export function parseAgyStreamList(pathsInput) {
           if (su.step_type === "tool" && su.tool_name) {
             sum.numTurns += 1;
             if (READ_TOOLS.has(su.tool_name)) sum.filesRead += 1;
-            const subs = extractSubagentCalls(su, stepModel, label);
-            if (subs.length > 0) {
-              fileSubagents.push(...subs);
-              sum.subagentCalls.push(...subs);
+            const subs = extractToolSubagentCalls(su, stepModel, label);
+            for (const c of subs) {
+              fileSubagents.push(c);
+              sum.subagentCalls.push(c);
+            }
+          } else if (su.step_type === "subagent") {
+            sum.numTurns += 1;
+            const subs = extractSubagentInfoCalls(su, stepModel, label);
+            for (const c of subs) {
+              const dedupKey = c.conversationId ? `${c.conversationId}:${c.role}` : `${label}:${su.step_index}:${c.role}`;
+              if (!seenSubagentKeys.has(dedupKey)) {
+                seenSubagentKeys.add(dedupKey);
+                fileSubagents.push(c);
+                sum.subagentCalls.push(c);
+              }
             }
           }
           if (su.usage) {
@@ -268,6 +394,7 @@ export function parseAgyStreamList(pathsInput) {
         }
       } else if (obj.event === "result" && obj.result) {
         fileResult = obj.result;
+        convId = convId ?? obj.result.conversation_id ?? null;
         const m = extractModelFromObject(obj.result) ?? extractModelFromObject(obj);
         if (m && !activeModel) activeModel = m;
       }
@@ -283,7 +410,9 @@ export function parseAgyStreamList(pathsInput) {
       if (!stepUsageFound && fileResult.usage) {
         const resolved = extractModelFromObject(fileResult) ?? activeModel ?? "unspecified";
         const { freshIn, rawCache, out, think } = addUsageToBucket(
-          mergedFromResult ? { steps: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, thinkingTokens: 0 } : ensureBucket(fileBreakdown, resolved),
+          mergedFromResult
+            ? { steps: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, thinkingTokens: 0 }
+            : ensureBucket(fileBreakdown, resolved),
           fileResult.usage,
         );
         sum.input += freshIn;
@@ -294,9 +423,18 @@ export function parseAgyStreamList(pathsInput) {
       }
     }
 
-    // Merge fileBreakdown into run total modelBreakdown
+    // Attempt to read parent transcript.jsonl for exact sub-model attribution (Neon vs. Hydrogen)
+    let transcriptStats = null;
+    if (convId) {
+      if (!parentTranscriptBreakdowns.has(convId)) {
+        const tPath = resolveTranscriptPath(convId);
+        parentTranscriptBreakdowns.set(convId, parseAgyTranscript(tPath));
+      }
+      transcriptStats = parentTranscriptBreakdowns.get(convId);
+    }
+
     for (const [mName, stats] of Object.entries(fileBreakdown)) {
-      const target = ensureBucket(sum.modelBreakdown, mName);
+      const target = ensureBucket(streamFallbackBreakdown, mName);
       target.steps += stats.steps;
       target.inputTokens += stats.inputTokens;
       target.cacheReadTokens += stats.cacheReadTokens;
@@ -306,10 +444,30 @@ export function parseAgyStreamList(pathsInput) {
 
     sum.perStream.push({
       file: label,
-      models: Object.keys(fileBreakdown),
-      timeline: modelTimeline,
+      conversationId: convId,
+      models: transcriptStats ? transcriptStats.models : Object.keys(fileBreakdown),
+      timeline: transcriptStats ? transcriptStats.timeline : modelTimeline,
       subagents: fileSubagents,
+      source: transcriptStats ? "transcript.jsonl" : "stream-json",
     });
+  }
+
+  // Prefer deduplicated parent transcript.jsonl breakdown whenever available (exact child models!)
+  let hasParentTranscript = false;
+  for (const tStats of parentTranscriptBreakdowns.values()) {
+    if (!tStats) continue;
+    hasParentTranscript = true;
+    for (const [mName, stats] of Object.entries(tStats.breakdown)) {
+      const target = ensureBucket(sum.modelBreakdown, mName);
+      target.steps += stats.steps;
+      target.inputTokens += stats.inputTokens;
+      target.cacheReadTokens += stats.cacheReadTokens;
+      target.outputTokens += stats.outputTokens;
+      target.thinkingTokens += stats.thinkingTokens;
+    }
+  }
+  if (!hasParentTranscript) {
+    sum.modelBreakdown = streamFallbackBreakdown;
   }
 
   sum.modelsObserved = Object.keys(sum.modelBreakdown)
@@ -335,9 +493,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   console.log("# Antigravity Stream Model Inspection\n");
   console.log(`- Files inspected: ${files.length}`);
-  console.log(`- Models observed: ${res.modelsObserved.join(", ") || "none"}`);
-  console.log(`- Tool calls: ${res.numTurns} | File reads: ${res.filesRead} | Wall seconds (reported): ${res.seconds}s\n`);
+  console.log(`- Models observed (parent sessions): ${res.modelsObserved.join(", ") || "none"}`);
+  console.log(`- Tool & subagent calls: ${res.numTurns} | File reads: ${res.filesRead} | Wall seconds (reported): ${res.seconds}s\n`);
 
+  console.log("## Parent Session Model Breakdown\n");
   console.log("| Actual Model | Steps (% share) | Fresh Input | Cache Read | Output (% share) | Thinking |");
   console.log("| --- | ---: | ---: | ---: | ---: | ---: |");
   for (const [m, s] of Object.entries(res.modelBreakdown).sort((a, b) => b[1].outputTokens - a[1].outputTokens)) {
@@ -348,17 +507,27 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     );
   }
 
-  console.log("\n## Per-Stream Model Handoff Timeline\n");
+  console.log("\n## Per-Conversation Model Handoff Timeline\n");
+  const shownConvs = new Set();
   for (const st of res.perStream) {
-    console.log(`- \`${st.file}\`: ${st.timeline.join(" -> ") || "no usage steps"}`);
+    const key = st.conversationId ?? st.file;
+    if (st.conversationId && shownConvs.has(key)) continue;
+    shownConvs.add(key);
+    console.log(`- \`${st.file}\` (${st.source}): ${st.timeline.join(" -> ") || "no usage steps"}`);
   }
 
   if (res.subagentCalls.length > 0) {
     console.log("\n## Subagent / Audit Dispatches\n");
-    console.log("| Stream | Tool | Role | Requested Model | Observed Model |");
-    console.log("| --- | --- | --- | --- | --- |");
+    console.log("| Stream | Role | Type | Observed Model | Steps | Fresh Input | Cache Read | Output |");
+    console.log("| --- | --- | --- | --- | ---: | ---: | ---: | ---: |");
     for (const c of res.subagentCalls) {
-      console.log(`| \`${c.stream}\` | \`${c.toolName}\` | ${c.role} | \`${c.requestedModel}\` | \`${c.actualModel}\` |`);
+      const stepsStr = c.steps !== undefined ? String(c.steps) : "-";
+      const inStr = c.inputTokens !== undefined ? c.inputTokens.toLocaleString("en-US") : "-";
+      const cacheStr = c.cacheReadTokens !== undefined ? c.cacheReadTokens.toLocaleString("en-US") : "-";
+      const outStr = c.outputTokens !== undefined ? c.outputTokens.toLocaleString("en-US") : "-";
+      console.log(
+        `| \`${c.stream}\` | ${c.role} | \`${c.typeName ?? c.toolName}\` | \`${c.actualModel}\` | ${stepsStr} | ${inStr} | ${cacheStr} | ${outStr} |`,
+      );
     }
   }
 }
