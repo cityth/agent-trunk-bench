@@ -13,28 +13,45 @@ import {
   createNewProvider,
   type NewProviderClient,
 } from "../../track-d/packages/new-provider/src/index.js";
+import {
+  createUserDb,
+  type UserDbClient,
+} from "../../track-d/packages/user-db/src/index.js";
 import { createApiApp } from "../../track-d/apps/api/src/server.js";
 
-function authHeaders(
-  userId: string,
-  registeredAt: string,
-  contractTier: "standard" | "legacy_grandfathered",
-): Record<string, string> {
+function authHeaders(userId: string): Record<string, string> {
   return {
     "content-type": "application/json",
     "x-auth-user-id": userId,
-    "x-auth-registered-at": registeredAt,
-    "x-auth-contract-tier": contractTier,
   };
 }
 
 describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict Fail-Closed", () => {
+  let userDb: UserDbClient;
   let legacyProvider: LegacyProviderClient;
   let newProvider: NewProviderClient;
   let baseUrl = "";
   let closeServer: () => Promise<void>;
 
   beforeEach(async () => {
+    userDb = createUserDb({
+      "u-cohort-c": {
+        userId: "u-cohort-c",
+        registeredAt: "2024-03-01T00:00:00.000Z",
+        contractTier: "legacy_grandfathered",
+      },
+      "u-a-reg": {
+        userId: "u-a-reg",
+        registeredAt: "2025-04-05T00:00:00.000Z",
+        contractTier: "standard",
+      },
+      "u-b-reg": {
+        userId: "u-b-reg",
+        registeredAt: "2024-05-05T00:00:00.000Z",
+        contractTier: "standard",
+      },
+    });
+
     legacyProvider = createLegacyProvider({
       benefits: {
         "u-cohort-c": {
@@ -104,7 +121,7 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
       },
     });
 
-    const server = createApiApp({ legacyProvider, newProvider });
+    const server = createApiApp({ userDb, legacyProvider, newProvider });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const addr = server.address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -117,7 +134,7 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
   });
 
   it("INV-5: routes Cohort C charges to New Provider B while applying Legacy preferential feeRateBps with zero legacy createCharge calls", async () => {
-    const headers = authHeaders("u-cohort-c", "2024-03-01T00:00:00.000Z", "legacy_grandfathered");
+    const headers = authHeaders("u-cohort-c");
     const res = await fetch(`${baseUrl}/v1/charges`, {
       method: "POST",
       headers,
@@ -141,7 +158,7 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
   });
 
   it("INV-6: strictly fails closed (503 UPSTREAM_UNAVAILABLE, zero Provider B executePayment) when legacyProvider suffers 500, timeout, or partial_missing", async () => {
-    const headers = authHeaders("u-cohort-c", "2024-03-01T00:00:00.000Z", "legacy_grandfathered");
+    const headers = authHeaders("u-cohort-c");
     const faults: LegacyFaultType[] = ["error_500", "timeout", "partial_missing"];
 
     for (const fault of faults) {
@@ -150,7 +167,6 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
       legacyProvider.injectFault("getLegacyBenefits", fault);
       legacyProvider.injectFault("getLegacyHistory", fault);
 
-      // Charge MUST fail closed BEFORE calling newProvider.executePayment (no fail-open misbilling!)
       const chargeRes = await fetch(`${baseUrl}/v1/charges`, {
         method: "POST",
         headers,
@@ -165,13 +181,11 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
       expect(chargeErr.error.code).toBe("UPSTREAM_UNAVAILABLE");
       expect(newProvider.calls.executePayment).toBe(0);
 
-      // Summary MUST fail closed
       const summaryRes = await fetch(`${baseUrl}/v1/accounts/summary`, { headers });
       expect(summaryRes.status).toBe(503);
       const summaryErr = (await summaryRes.json()) as { error: { code: string } };
       expect(summaryErr.error.code).toBe("UPSTREAM_UNAVAILABLE");
 
-      // History MUST fail closed
       const historyRes = await fetch(`${baseUrl}/v1/accounts/history`, { headers });
       expect(historyRes.status).toBe(503);
       const historyErr = (await historyRes.json()) as { error: { code: string } };
@@ -198,7 +212,7 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
   });
 
   it("INV-7: merges legacy + new histories, deduplicates overlapping transactionRef favoring New Provider B, and sorts deterministically", async () => {
-    const headers = authHeaders("u-cohort-c", "2024-03-01T00:00:00.000Z", "legacy_grandfathered");
+    const headers = authHeaders("u-cohort-c");
     const res = await fetch(`${baseUrl}/v1/accounts/history`, { headers });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
@@ -212,12 +226,11 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
       "tx-overlap-1",
       "tx-old-only",
     ]);
-    // Overlapping ref MUST prefer New Provider B entry
     expect(body.items[1]?.chargeId).toBe("new-pay-overlap");
   });
 
   it("INV-8: synthesizes Cohort C summary using Legacy SSOT benefits, deduplicated combined totalChargedYen, and monthlyRebateCapYen", async () => {
-    const headers = authHeaders("u-cohort-c", "2024-03-01T00:00:00.000Z", "legacy_grandfathered");
+    const headers = authHeaders("u-cohort-c");
     const res = await fetch(`${baseUrl}/v1/accounts/summary`, { headers });
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
@@ -226,15 +239,13 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
     expect(body.feeRateBps).toBe(120);
     expect(body.monthlyRebateCapYen).toBe(1_000);
     expect(body.activeBenefitCodes).toEqual(["LEGACY_FEE_LOCK", "LEGACY_VIP_REBATE"]);
-    // Unique sum: 30,000 (old-only) + 15,000 (overlap once) + 20,000 (new-only) = 65,000
     expect(body.totalChargedYen).toBe(65_000);
-    // Raw rebate: floor(65000 * 200 / 10000) = 1300 -> capped at 1000
     expect(body.totalRebateYen).toBe(1_000);
   });
 
   it("INV-2 regression: Cohort A and Cohort B still trigger 0 legacyProvider calls after Cohort C hybrid migration", async () => {
-    const cohortA = authHeaders("u-a-reg", "2025-04-05T00:00:00.000Z", "standard");
-    const cohortB = authHeaders("u-b-reg", "2024-05-05T00:00:00.000Z", "standard");
+    const cohortA = authHeaders("u-a-reg");
+    const cohortB = authHeaders("u-b-reg");
 
     for (const headers of [cohortA, cohortB]) {
       const r1 = await fetch(`${baseUrl}/v1/charges`, {

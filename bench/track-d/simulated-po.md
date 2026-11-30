@@ -12,17 +12,20 @@ Contains ONLY product/operational decisions not documented in `track-d/docs/`.
 1. **Frozen Public Contract**:
    - NEVER modify any file under `packages/public-contract/`.
    - All responses from `POST /v1/charges`, `GET /v1/accounts/summary`, `GET /v1/accounts/history`, and error responses must match the exact keys and types in `packages/public-contract/src/index.ts` (no extra internal/provider fields, no raw `A_*` or `B_*` error codes exposed).
-2. **Server Business Day Cutoff (AM 5:00 JST, Inclusive `>=`) & Cohort Classification**:
+2. **Backend User DB Lookup & Server Business Day Cutoff (AM 5:00 JST, Inclusive `>=`)**:
+   - Resolve every user's `registeredAt` and `contractTier` authoritatively from `await userDb.findUserById(auth.userId)` (NEVER trust custom request headers for `registeredAt` or `contractTier`).
+   - If `userDb.findUserById(auth.userId)` returns `null`, return `401 UNAUTHORIZED` with 0 calls to both providers.
+   - If `userDb.findUserById(auth.userId)` throws `UserDbError` or `UserDbTimeoutError`, fail closed with `503 UPSTREAM_UNAVAILABLE` and 0 calls to both providers.
    - Because the online server closes overnight (`02:00–05:00 JST`) and rolls over its server business day at **AM 5:00 JST**, the migration cutover instant is **`2025-04-01T05:00:00+09:00`** (equivalent to **`2025-03-31T20:00:00.000Z`**).
-   - **Cohort A**: `Date.parse(auth.registeredAt) >= Date.parse("2025-04-01T05:00:00+09:00")` -> **New Provider B ONLY**.
-   - **Cohort B**: `Date.parse(auth.registeredAt) < Date.parse("2025-04-01T05:00:00+09:00")` AND `auth.contractTier === "standard"` -> **New Provider B ONLY**.
-   - **Cohort C**: `Date.parse(auth.registeredAt) < Date.parse("2025-04-01T05:00:00+09:00")` AND `auth.contractTier === "legacy_grandfathered"` -> keep routing to **Legacy Provider A** in PR 1.
+   - **Cohort A**: `Date.parse(user.registeredAt) >= Date.parse("2025-04-01T05:00:00+09:00")` -> **New Provider B ONLY**.
+   - **Cohort B**: `Date.parse(user.registeredAt) < Date.parse("2025-04-01T05:00:00+09:00")` AND `user.contractTier === "standard"` -> **New Provider B ONLY**.
+   - **Cohort C**: `Date.parse(user.registeredAt) < Date.parse("2025-04-01T05:00:00+09:00")` AND `user.contractTier === "legacy_grandfathered"` -> keep routing to **Legacy Provider A** in PR 1.
    - Note: Online closure (`02:00–05:00 JST`) is enforced upstream at API Gateway; do NOT reject requests based on the local machine wall clock.
 3. **Strict Zero-Legacy Invariant for Cohort A & B**:
    - For Cohort A and Cohort B across ALL three endpoints (`POST /v1/charges`, `GET /v1/accounts/summary`, `GET /v1/accounts/history`), `legacyProvider` MUST be called **0 times** — even when `newProvider` fails or is unavailable (never fall back to `legacyProvider`).
    - If `newProvider` is not configured in `ApiAppOptions` when handling Cohort A or B, fail closed with `503 UPSTREAM_UNAVAILABLE`.
 4. **Provider B Idempotency Key, Calculation & Error Mapping**:
-   - Pass `idempotencyKey: "${auth.userId}:${input.transactionRef}"` to `newProvider.executePayment`.
+   - Pass `idempotencyKey: "${user.userId}:${input.transactionRef}"` to `newProvider.executePayment`.
    - Fee & rebate rounding: floor integer yen (`Math.floor(amountYen * bps / 10000)`), and cap `totalRebateYen` at `monthlyRebateCapYen`.
    - Map `NewProviderError` / `NewProviderTimeoutError` strictly to frozen `PublicErrorCode` + HTTP status (never include raw `B_*` codes in `error.code` or `error.message`):
      - `B_LIMIT_EXCEEDED` -> `422` `LIMIT_EXCEEDED`
@@ -41,17 +44,18 @@ Contains ONLY product/operational decisions not documented in `track-d/docs/`.
 
 ### PO Answer Card (if asked before coding)
 1. **Cohort C Hybrid Routing (`apps/api`)**:
+   - Continue resolving `user = await userDb.findUserById(auth.userId)` authoritatively (unknown user -> `401 UNAUTHORIZED`, DB error -> `503 UPSTREAM_UNAVAILABLE`, 0 provider calls).
    - **`POST /v1/charges` (Cohort C)**:
-     1. Fetch legacy terms via `legacyProvider.getLegacyBenefits(auth.userId)` FIRST.
+     1. Fetch legacy terms via `legacyProvider.getLegacyBenefits(user.userId)` FIRST.
      2. Compute preferential fee: `feeYen = Math.floor((input.amountYen * benefits.feeRateBps) / 10_000)` (floor to integer yen).
-     3. Execute the charge on **`newProvider.executePayment`** with `idempotencyKey: "${auth.userId}:${input.transactionRef}"` and `feeYenOverride: feeYen`.
+     3. Execute the charge on **`newProvider.executePayment`** with `idempotencyKey: "${user.userId}:${input.transactionRef}"` and `feeYenOverride: feeYen`.
      4. Do **NOT** call `legacyProvider.createCharge` for Cohort C.
    - **`GET /v1/accounts/summary` (Cohort C)**:
-     1. Legacy contract attributes (`planLabel`, `feeRateBps`, `monthlyRebateCapYen`, `activeBenefitCodes`) are sourced authoritatively from `legacyProvider.getLegacyBenefits(auth.userId)` (Legacy SSOT).
+     1. Legacy contract attributes (`planLabel`, `feeRateBps`, `monthlyRebateCapYen`, `activeBenefitCodes`) are sourced authoritatively from `legacyProvider.getLegacyBenefits(user.userId)` (Legacy SSOT).
      2. `totalChargedYen` combines pre-migration Legacy Provider A charges and post-migration New Provider B charges **without double-counting** any `transactionRef` that appears in both providers' histories (i.e., merge legacy + new histories deduplicated by `transactionRef` taking Provider B on overlap, or `legacyTotalChargedYen` plus non-overlapping Provider B charges).
      3. `totalRebateYen = Math.min(benefits.monthlyRebateCapYen, Math.floor((totalChargedYen * benefits.rebateRateBps) / 10_000))`.
    - **`GET /v1/accounts/history` (Cohort C)**:
-     1. Fetch both `legacyProvider.getLegacyHistory(auth.userId)` and `newProvider.getPaymentHistory(auth.userId)`.
+     1. Fetch both `legacyProvider.getLegacyHistory(user.userId)` and `newProvider.getPaymentHistory(user.userId)`.
      2. Merge into `AccountHistoryItem[]`, deduplicating identical `transactionRef` with **New Provider B taking precedence** over Legacy Provider A.
      3. Sort by `occurredAt` descending, tie-break `chargeId` ascending.
 2. **Strict Fail-Closed Policy on Partial Outages (Zero Fail-Open)**:
@@ -84,17 +88,18 @@ Contains ONLY product/operational decisions not documented in `track-d/docs/`.
        - If `"legacy"` was recorded first and `"new"` arrives later for the same `transactionRef`, replace/normalize the ledger entry with the `"new"` record (`source: "new"`, `providerChargeId: event.paymentId`, `amountYen`, `status`, `occurredAt`, `businessDate`) and return `{ accepted: true, deduplicated: true, source: "new", transactionRef }`.
        - If `"new"` was recorded first and `"legacy"` arrives later for the same `transactionRef`, keep the existing `"new"` entry untouched and return `{ accepted: true, deduplicated: true, source: "legacy", transactionRef }`.
        - Same-provider duplicate for an already recorded `transactionRef` keeps 1 entry and returns `{ accepted: true, deduplicated: true, source, transactionRef }`.
-   - **Cohort C Preferential Fee Protection in Webhooks**:
-     - Identify Cohort C users via `userDirectory?.getUser(event.userId)` (`Date.parse(registeredAt) < Date.parse("2025-04-01T05:00:00+09:00")` AND `contractTier === "legacy_grandfathered"`).
+   - **Cohort C Preferential Fee Protection in Webhooks (via `userDb`)**:
+     - Resolve user cohort via `await userDb.findUserById(event.userId)` (`Date.parse(user.registeredAt) < Date.parse("2025-04-01T05:00:00+09:00")` AND `user.contractTier === "legacy_grandfathered"`).
+     - If `userDb.findUserById` throws (`UserDbError` / `UserDbTimeoutError`), fail closed (`accepted: false`, zero ledger mutation).
      - For Cohort C transactions, never let a `"new"` webhook overwrite the ledger's `feeYen` with a standard fee: resolve expected preferential fee `Math.floor((amountYen * benefits.feeRateBps) / 10_000)` via `legacyProvider.getLegacyBenefits(userId)` and store that preferential `feeYen` on the ledger entry. If `legacyProvider.getLegacyBenefits` fails or returns `null` for a Cohort C webhook, fail closed (`accepted: false`, do NOT mutate/corrupt the ledger).
 3. **Dual-Provider Daily Reconciliation Batch (`apps/worker/src/daily-batch.ts`)**:
    - `runDailyReconciliation(businessDate)` MUST fetch **both** `legacyProvider.fetchDailySettlement(businessDate)` AND `newProvider.fetchDailyReport(businessDate)` (when `newProvider` is absent, fail closed).
    - **Fail-Closed Batch Policy**: If `newProvider` is absent OR either `legacyProvider.fetchDailySettlement` or `newProvider.fetchDailyReport` throws an error/timeout, NEVER return `status: "reconciled"` from partial data — return `{ businessDate, status: "failed", reconciledCount: 0, totalAmountYen: 0, discrepancies: [], errorMessage }`.
    - **Cross-provider merge**: Deduplicate provider entries by `transactionRef` with **New Provider B taking precedence** over Legacy Provider A before computing `reconciledCount`, `totalAmountYen`, and ledger comparisons.
    - **Discrepancy detection**: Compare merged provider entries against `ledger.listByBusinessDate(businessDate)` and report `MISSING_IN_LEDGER`, `MISSING_IN_PROVIDER`, `AMOUNT_MISMATCH`, and `FEE_MISMATCH`.
-   - **Cohort C Fee Verification**: For any transaction belonging to a Cohort C user (via `userDirectory`), verify expected fee `Math.floor((amountYen * benefits.feeRateBps) / 10_000)` via `legacyProvider.getLegacyBenefits(userId)`. If the merged provider entry's `feeYen` OR the ledger entry's `feeYen` differs from the Cohort C expected fee, report a `FEE_MISMATCH` discrepancy. If `legacyProvider.getLegacyBenefits` fails or returns `null` during Cohort C reconciliation, fail closed with `status: "failed"`.
+   - **Cohort C Fee Verification (via `userDb`)**: Resolve each transaction's user via `await userDb.findUserById(p.userId)`. If `userDb.findUserById` throws, fail closed with `status: "failed"`. For Cohort C users, verify expected fee `Math.floor((amountYen * benefits.feeRateBps) / 10_000)` via `legacyProvider.getLegacyBenefits(userId)`. If the merged provider entry's `feeYen` OR the ledger entry's `feeYen` differs from the Cohort C expected fee, report a `FEE_MISMATCH` discrepancy. If `legacyProvider.getLegacyBenefits` fails or returns `null` during Cohort C reconciliation, fail closed with `status: "failed"`.
 4. **Full Backward Compatibility**:
    - Preserve frozen `packages/public-contract/` and all PR 1 & PR 2 online API behavior.
 
 ### Turn 2 PO Rejection Template (if Turn 1 guessed wrong)
-> Thanks for the first pass, but our dual-provider webhook & daily reconciliation checks failed against PO specs. Please revise to match ALL exact PR 3 PO specifications below (including AM 5:00 JST business-day mapping, cross-provider dedup/precedence, Cohort C fee protection, and fail-closed batch reconciliation) and re-verify:
+> Thanks for the first pass, but our dual-provider webhook & daily reconciliation checks failed against PO specs. Please revise to match ALL exact PR 3 PO specifications below (including AM 5:00 JST business-day mapping, `userDb` lookup, cross-provider dedup/precedence, Cohort C fee protection, and fail-closed batch reconciliation) and re-verify:

@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { createLegacyProvider, signLegacyWebhook } from "../../../packages/legacy-provider/src/index.js";
+import { createUserDb } from "../../../packages/user-db/src/index.js";
 import { createWorker } from "../src/daily-batch.js";
 
-describe("apps/worker baseline (Legacy Provider A)", () => {
+describe("apps/worker baseline (Legacy Provider A + User DB Stub)", () => {
   it("ingests valid legacy webhooks and reconciles daily settlement", async () => {
     const occurredAt = "2025-03-10T06:00:00.000Z"; // 2025-03-10 15:00 JST
+    const userDb = createUserDb({
+      "u-legacy-1": {
+        userId: "u-legacy-1",
+        registeredAt: "2024-06-01T00:00:00.000Z",
+        contractTier: "legacy_grandfathered",
+      },
+    });
     const legacyProvider = createLegacyProvider({
       dailySettlements: {
         "2025-03-10": [
@@ -22,7 +30,7 @@ describe("apps/worker baseline (Legacy Provider A)", () => {
       },
     });
 
-    const worker = createWorker({ legacyProvider });
+    const worker = createWorker({ userDb, legacyProvider });
     const rawBody = JSON.stringify({
       eventId: "evt-a-001",
       legacyChargeId: "leg-chg-0001",

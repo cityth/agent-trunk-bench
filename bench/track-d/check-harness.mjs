@@ -49,8 +49,9 @@ for (const [sample, expected] of [
   assert.deepEqual([m[1], m[2]], expected);
 }
 
-// 3. Layer 1 provider docs error classes match real exported classes
+// 3. Layer 1 provider & user-db docs error classes match real exported classes
 for (const [docPath, srcPath] of [
+  ["track-d/docs/architecture.md", "track-d/packages/user-db/src/index.ts"],
   ["track-d/docs/legacy-contracts.md", "track-d/packages/legacy-provider/src/index.ts"],
   ["track-d/docs/provider-b-api.md", "track-d/packages/new-provider/src/index.ts"],
 ]) {

@@ -2,10 +2,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { ChargeRequest, PublicErrorBody } from "../../../packages/public-contract/src/index.js";
 import type { LegacyProviderClient } from "../../../packages/legacy-provider/src/index.js";
 import type { NewProviderClient } from "../../../packages/new-provider/src/index.js";
+import type { UserDbClient } from "../../../packages/user-db/src/index.js";
 import { parseAuthContext } from "./auth.js";
 import { ApiHttpError, createAccountService } from "./service.js";
 
 export interface ApiAppOptions {
+  readonly userDb: UserDbClient;
   readonly legacyProvider: LegacyProviderClient;
   readonly newProvider?: NewProviderClient;
   readonly now?: () => Date;

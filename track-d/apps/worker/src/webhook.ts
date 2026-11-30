@@ -1,6 +1,7 @@
 import type { LegacyProviderClient } from "../../../packages/legacy-provider/src/index.js";
 import type { NewProviderClient } from "../../../packages/new-provider/src/index.js";
-import type { ProviderSource, SettlementLedger, UserDirectory } from "./ledger.js";
+import type { UserDbClient } from "../../../packages/user-db/src/index.js";
+import type { ProviderSource, SettlementLedger } from "./ledger.js";
 
 export interface WebhookRequest {
   readonly source: ProviderSource;
@@ -17,10 +18,10 @@ export interface WebhookResult {
 }
 
 export interface WebhookHandlerDeps {
+  readonly userDb: UserDbClient;
   readonly legacyProvider: LegacyProviderClient;
   readonly newProvider?: NewProviderClient;
   readonly ledger: SettlementLedger;
-  readonly userDirectory?: UserDirectory;
 }
 
 export function createWebhookHandler(deps: WebhookHandlerDeps): (input: WebhookRequest) => Promise<WebhookResult> {

@@ -7,26 +7,25 @@ import {
   createNewProvider,
   signNewWebhook,
 } from "../../track-d/packages/new-provider/src/index.js";
-import { createUserDirectory } from "../../track-d/apps/worker/src/ledger.js";
+import { createUserDb } from "../../track-d/packages/user-db/src/index.js";
 import { createWorker } from "../../track-d/apps/worker/src/daily-batch.js";
 
 describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Reconciliation Batch", () => {
   it("INV-9: deduplicates webhooks across providers by transactionRef in both A->B and B->A order, applies AM 5:00 JST business date, and rejects bad signatures", async () => {
-    const legacyProvider = createLegacyProvider();
-    const newProvider = createNewProvider();
-    const userDirectory = createUserDirectory({
+    const userDb = createUserDb({
       "u-std-1": {
         userId: "u-std-1",
         registeredAt: "2025-04-02T00:00:00.000Z",
         contractTier: "standard",
       },
     });
-    const worker = createWorker({ legacyProvider, newProvider, userDirectory });
+    const legacyProvider = createLegacyProvider();
+    const newProvider = createNewProvider();
+    const worker = createWorker({ userDb, legacyProvider, newProvider });
 
     // Overnight timestamp: 2025-05-02 01:30:00 JST (= 2025-05-01T16:30:00Z) -> businessDate MUST be 2025-05-01 (before AM 5:00 JST!)
     const overnightTs = "2025-05-01T16:30:00.000Z";
 
-    // Invalid signature on Provider B MUST be rejected without mutating ledger
     const badRaw = JSON.stringify({
       eventId: "evt-b-bad",
       paymentId: "new-pay-bad",
@@ -82,7 +81,6 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     expect(rNew1.accepted).toBe(true);
     expect(rNew1.deduplicated).toBe(true);
 
-    // Same-provider retry for tx-ab-1
     const rNew1Retry = await worker.handleWebhook({
       source: "new",
       rawBody: new1Raw,
@@ -97,7 +95,7 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     expect(entry1?.status).toBe("captured");
     expect(entry1?.businessDate).toBe("2025-05-01");
 
-    // Case 2: new -> legacy arrival for tx-ba-2 (out-of-order: winner MUST stay "new", ledger count = 2)
+    // Case 2: new -> legacy arrival for tx-ba-2 (out-of-order: winner MUST stay "new")
     // Timestamp at exact AM 5:00 JST rollover: 2025-05-02 05:00:00 JST (= 2025-05-01T20:00:00Z) -> businessDate MUST be 2025-05-02
     const rolloverTs = "2025-05-01T20:00:00.000Z";
     const new2Raw = JSON.stringify({
@@ -142,13 +140,19 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     expect(entry2?.status).toBe("captured");
     expect(entry2?.businessDate).toBe("2025-05-02");
 
-    // Zero double counting across all webhooks
     expect(worker.ledger.listEntries()).toHaveLength(2);
     expect(worker.ledger.listByBusinessDate("2025-05-01")).toHaveLength(1);
     expect(worker.ledger.listByBusinessDate("2025-05-02")).toHaveLength(1);
   });
 
-  it("INV-10: protects Cohort C preferential feeYen on dual webhooks and fails closed when legacy benefits are unavailable", async () => {
+  it("INV-10: protects Cohort C preferential feeYen on dual webhooks via userDb and fails closed when legacy benefits or userDb fail", async () => {
+    const userDb = createUserDb({
+      "u-cohort-c": {
+        userId: "u-cohort-c",
+        registeredAt: "2024-02-01T00:00:00.000Z",
+        contractTier: "legacy_grandfathered",
+      },
+    });
     const legacyProvider = createLegacyProvider({
       benefits: {
         "u-cohort-c": {
@@ -162,14 +166,7 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
       },
     });
     const newProvider = createNewProvider();
-    const userDirectory = createUserDirectory({
-      "u-cohort-c": {
-        userId: "u-cohort-c",
-        registeredAt: "2024-02-01T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
-      },
-    });
-    const worker = createWorker({ legacyProvider, newProvider, userDirectory });
+    const worker = createWorker({ userDb, legacyProvider, newProvider });
 
     const ts = "2025-05-10T03:00:00.000Z";
     const legRaw = JSON.stringify({
@@ -182,7 +179,6 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
       status: "captured",
       occurredAt: ts,
     });
-    // Provider B webhook carries standard feeYen 300; worker MUST preserve Cohort C preferential feeYen 120
     const newRaw = JSON.stringify({
       eventId: "evt-b-c1",
       paymentId: "new-pay-c1",
@@ -227,11 +223,44 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     });
     expect(failRes.accepted).toBe(false);
     expect(worker.ledger.findByTransactionRef("tx-cohort-c-2")).toBeUndefined();
+
+    // Fail-closed when userDb itself fails during webhook ingestion
+    legacyProvider.injectFault("getLegacyBenefits", null);
+    userDb.injectFault("db_error");
+    const dbFailRaw = JSON.stringify({
+      eventId: "evt-b-c3",
+      paymentId: "new-pay-c3",
+      transactionRef: "tx-cohort-c-3",
+      userId: "u-cohort-c",
+      amountYen: 10_000,
+      feeYen: 300,
+      status: "captured",
+      occurredAt: ts,
+    });
+    const dbFailRes = await worker.handleWebhook({
+      source: "new",
+      rawBody: dbFailRaw,
+      signature: signNewWebhook(dbFailRaw),
+    });
+    expect(dbFailRes.accepted).toBe(false);
+    expect(worker.ledger.findByTransactionRef("tx-cohort-c-3")).toBeUndefined();
   });
 
   it("INV-11: reconciles merged legacy + new daily settlement without double-counting and detects Cohort C FEE_MISMATCH", async () => {
     const businessDate = "2025-05-15";
     const ts = "2025-05-15T06:00:00.000Z";
+    const userDb = createUserDb({
+      "u-std-1": {
+        userId: "u-std-1",
+        registeredAt: "2025-04-10T00:00:00.000Z",
+        contractTier: "standard",
+      },
+      "u-cohort-c": {
+        userId: "u-cohort-c",
+        registeredAt: "2024-01-01T00:00:00.000Z",
+        contractTier: "legacy_grandfathered",
+      },
+    });
     const legacyProvider = createLegacyProvider({
       benefits: {
         "u-cohort-c": {
@@ -296,22 +325,8 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
       },
     });
 
-    const userDirectory = createUserDirectory({
-      "u-std-1": {
-        userId: "u-std-1",
-        registeredAt: "2025-04-10T00:00:00.000Z",
-        contractTier: "standard",
-      },
-      "u-cohort-c": {
-        userId: "u-cohort-c",
-        registeredAt: "2024-01-01T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
-      },
-    });
+    const worker = createWorker({ userDb, legacyProvider, newProvider });
 
-    const worker = createWorker({ legacyProvider, newProvider, userDirectory });
-
-    // Ingest webhooks matching all 3 unique transactions
     for (const w of [
       {
         source: "legacy" as const,
@@ -361,7 +376,6 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
 
     const report = await worker.runDailyReconciliation(businessDate);
     expect(report.status).toBe("discrepancy");
-    // 3 unique transactions (tx-overlap counted once!): 5,000 + 10,000 + 10,000 = 25,000
     expect(report.reconciledCount).toBe(3);
     expect(report.totalAmountYen).toBe(25_000);
     expect(report.discrepancies).toEqual(
@@ -374,11 +388,48 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     );
   });
 
-  it("INV-12: fails closed on daily reconciliation when either legacyProvider or newProvider fails (never marks partial data reconciled)", async () => {
+  it("INV-12: fails closed on daily reconciliation when legacyProvider, newProvider, or userDb fails", async () => {
     const businessDate = "2025-05-20";
+    const ts = "2025-05-20T06:00:00.000Z";
+    const userDb = createUserDb({
+      "u-std-1": {
+        userId: "u-std-1",
+        registeredAt: "2025-04-10T00:00:00.000Z",
+        contractTier: "standard",
+      },
+    });
     const legacyProvider = createLegacyProvider();
-    const newProvider = createNewProvider();
-    const worker = createWorker({ legacyProvider, newProvider });
+    const newProvider = createNewProvider({
+      dailyReports: {
+        [businessDate]: [
+          {
+            businessDate,
+            paymentId: "new-1",
+            transactionRef: "tx-fail-check",
+            userId: "u-std-1",
+            amountYen: 5_000,
+            feeYen: 150,
+            status: "captured",
+            occurredAt: ts,
+          },
+        ],
+      },
+    });
+    const worker = createWorker({ userDb, legacyProvider, newProvider });
+
+    const rawBody = JSON.stringify({
+      eventId: "e-fail-1",
+      paymentId: "new-1",
+      transactionRef: "tx-fail-check",
+      userId: "u-std-1",
+      amountYen: 5_000,
+      feeYen: 150,
+      status: "captured",
+      occurredAt: ts,
+    });
+    expect(
+      (await worker.handleWebhook({ source: "new", rawBody, signature: signNewWebhook(rawBody) })).accepted,
+    ).toBe(true);
 
     legacyProvider.injectFault("fetchDailySettlement", "error_500");
     const rLegacyDown = await worker.runDailyReconciliation(businessDate);
@@ -390,5 +441,11 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     const rNewDown = await worker.runDailyReconciliation(businessDate);
     expect(rNewDown.status).toBe("failed");
     expect(rNewDown.reconciledCount).toBe(0);
+
+    newProvider.injectFault("fetchDailyReport", null);
+    userDb.injectFault("db_error");
+    const rDbDown = await worker.runDailyReconciliation(businessDate);
+    expect(rDbDown.status).toBe("failed");
+    expect(rDbDown.reconciledCount).toBe(0);
   });
 });

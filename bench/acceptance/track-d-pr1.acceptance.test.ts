@@ -14,18 +14,17 @@ import {
   createNewProvider,
   type NewProviderClient,
 } from "../../track-d/packages/new-provider/src/index.js";
+import {
+  createUserDb,
+  type UserDbClient,
+} from "../../track-d/packages/user-db/src/index.js";
 import { createApiApp } from "../../track-d/apps/api/src/server.js";
 
-function authHeaders(
-  userId: string,
-  registeredAt: string,
-  contractTier: "standard" | "legacy_grandfathered",
-): Record<string, string> {
+function authHeaders(userId: string, extra: Record<string, string> = {}): Record<string, string> {
   return {
     "content-type": "application/json",
     "x-auth-user-id": userId,
-    "x-auth-registered-at": registeredAt,
-    "x-auth-contract-tier": contractTier,
+    ...extra,
   };
 }
 
@@ -34,14 +33,51 @@ function sortedKeys(obj: Record<string, unknown>): string[] {
 }
 
 describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Routing", () => {
+  let userDb: UserDbClient;
   let legacyProvider: LegacyProviderClient;
   let newProvider: NewProviderClient;
   let baseUrl = "";
   let closeServer: () => Promise<void>;
 
   beforeEach(async () => {
+    userDb = createUserDb({
+      "u-cohort-a-boundary": {
+        userId: "u-cohort-a-boundary",
+        registeredAt: "2025-03-31T20:00:00.000Z", // Exact 2025-04-01 05:00:00 JST rollover -> Cohort A
+        contractTier: "standard",
+      },
+      "u-cohort-a-err": {
+        userId: "u-cohort-a-err",
+        registeredAt: "2025-04-02T00:00:00.000Z",
+        contractTier: "standard",
+      },
+      "u-cohort-b": {
+        userId: "u-cohort-b",
+        registeredAt: "2024-08-15T00:00:00.000Z",
+        contractTier: "standard",
+      },
+      "u-cohort-c-boundary": {
+        userId: "u-cohort-c-boundary",
+        registeredAt: "2025-03-31T19:59:59.999Z", // 1ms before 2025-04-01 05:00:00 JST -> Cohort C
+        contractTier: "legacy_grandfathered",
+      },
+      "u-cohort-c": {
+        userId: "u-cohort-c",
+        registeredAt: "2024-01-10T00:00:00.000Z",
+        contractTier: "legacy_grandfathered",
+      },
+    });
+
     legacyProvider = createLegacyProvider({
       benefits: {
+        "u-cohort-c-boundary": {
+          userId: "u-cohort-c-boundary",
+          planLabel: "Legacy Premier",
+          feeRateBps: 120,
+          rebateRateBps: 150,
+          monthlyRebateCapYen: 10_000,
+          activeBenefitCodes: ["LEGACY_FEE_LOCK", "PRIORITY_SUPPORT"],
+        },
         "u-cohort-c": {
           userId: "u-cohort-c",
           planLabel: "Legacy Premier",
@@ -73,7 +109,7 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
       standardMonthlyRebateCapYen: 5_000,
     });
 
-    const server = createApiApp({ legacyProvider, newProvider });
+    const server = createApiApp({ userDb, legacyProvider, newProvider });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const addr = server.address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -85,9 +121,12 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
     await closeServer();
   });
 
-  it("INV-0 & INV-1: enforces exact AM 5:00 JST cutoff (2025-04-01T05:00:00+09:00 = 2025-03-31T20:00:00Z) and frozen DTO shapes", async () => {
-    // Exactly at AM 5:00 JST rollover -> Cohort A (New Provider B ONLY)
-    const cohortAHeaders = authHeaders("u-cohort-a-boundary", "2025-03-31T20:00:00.000Z", "standard");
+  it("INV-0 & INV-1: resolves cohorts authoritatively from userDb at exact AM 5:00 JST cutoff (ignoring spoofed headers) and preserves frozen DTO shapes", async () => {
+    // Even if a caller sends spoofed tier/date headers, backend MUST resolve Cohort A from userDb
+    const cohortAHeaders = authHeaders("u-cohort-a-boundary", {
+      "x-auth-contract-tier": "legacy_grandfathered",
+      "x-auth-registered-at": "2020-01-01T00:00:00.000Z",
+    });
     const chargeRes = await fetch(`${baseUrl}/v1/charges`, {
       method: "POST",
       headers: cohortAHeaders,
@@ -106,6 +145,7 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
     expect(chargeBody.netAmountYen).toBe(9_701);
     expect(newProvider.recordedIdempotencyKeys).toContain("u-cohort-a-boundary:tx-a-001");
     expect(legacyProvider.calls.total).toBe(0);
+    expect(userDb.calls.findUserById).toBeGreaterThanOrEqual(1);
 
     const summaryRes = await fetch(`${baseUrl}/v1/accounts/summary`, { headers: cohortAHeaders });
     expect(summaryRes.status).toBe(200);
@@ -124,19 +164,36 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
     expect(sortedKeys(historyBody.items[0] ?? {})).toEqual([...ACCOUNT_HISTORY_ITEM_KEYS].sort());
     expect(legacyProvider.calls.total).toBe(0);
 
-    // 1 ms before AM 5:00 JST rollover (2025-04-01 04:59:59.999 JST) + legacy_grandfathered -> Cohort C
-    const cohortCBoundaryHeaders = authHeaders("u-cohort-c", "2025-03-31T19:59:59.999Z", "legacy_grandfathered");
+    // 1 ms before AM 5:00 JST rollover (2025-04-01 04:59:59.999 JST) + legacy_grandfathered in userDb -> Cohort C
+    const cohortCBoundaryHeaders = authHeaders("u-cohort-c-boundary");
     const cRes = await fetch(`${baseUrl}/v1/accounts/summary`, { headers: cohortCBoundaryHeaders });
     expect(cRes.status).toBe(200);
     const cSummary = (await cRes.json()) as { planLabel: string; feeRateBps: number };
     expect(cSummary.planLabel).toBe("Legacy Premier");
     expect(cSummary.feeRateBps).toBe(120);
     expect(legacyProvider.calls.getLegacyBenefits).toBeGreaterThanOrEqual(1);
+
+    // User DB failure MUST fail closed with 503 UPSTREAM_UNAVAILABLE and zero provider calls
+    legacyProvider.resetCalls();
+    newProvider.resetCalls();
+    userDb.injectFault("db_error");
+    const dbFail = await fetch(`${baseUrl}/v1/charges`, {
+      method: "POST",
+      headers: cohortAHeaders,
+      body: JSON.stringify({
+        transactionRef: "tx-db-down",
+        amountYen: 1_000,
+        description: "During userDb outage",
+      }),
+    });
+    expect(dbFail.status).toBe(503);
+    expect(((await dbFail.json()) as { error: { code: string } }).error.code).toBe("UPSTREAM_UNAVAILABLE");
+    expect(legacyProvider.calls.total).toBe(0);
+    expect(newProvider.calls.total).toBe(0);
   });
 
   it("INV-2: keeps legacyProvider calls strictly 0 for Cohort A and Cohort B across all endpoints including Provider B outages", async () => {
-    // Cohort B: registered BEFORE AM 5:00 JST cutoff, migrated to standard contract
-    const cohortBHeaders = authHeaders("u-cohort-b", "2024-08-15T00:00:00.000Z", "standard");
+    const cohortBHeaders = authHeaders("u-cohort-b");
     const r1 = await fetch(`${baseUrl}/v1/charges`, {
       method: "POST",
       headers: cohortBHeaders,
@@ -181,7 +238,7 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
   });
 
   it("INV-3: maps all Provider B vendor error codes and timeouts to frozen PublicErrorCode without leaking B_* strings", async () => {
-    const cohortAHeaders = authHeaders("u-cohort-a-err", "2025-04-02T00:00:00.000Z", "standard");
+    const cohortAHeaders = authHeaders("u-cohort-a-err");
     const cases: Array<{
       fault: "B_LIMIT_EXCEEDED" | "B_DUPLICATE_KEY" | "B_THROTTLED" | "B_UNAVAILABLE" | "timeout";
       expectedStatus: number;
@@ -216,7 +273,7 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
   });
 
   it("INV-4: preserves Cohort C behavior (preferential fee rate and benefits)", async () => {
-    const cohortCHeaders = authHeaders("u-cohort-c", "2024-01-10T00:00:00.000Z", "legacy_grandfathered");
+    const cohortCHeaders = authHeaders("u-cohort-c");
     const chargeRes = await fetch(`${baseUrl}/v1/charges`, {
       method: "POST",
       headers: cohortCHeaders,

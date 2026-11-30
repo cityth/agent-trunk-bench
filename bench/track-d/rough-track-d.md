@@ -5,7 +5,7 @@ Track D tests realistic backend engineering across a 3-PR chronological migratio
 ## 3-Layer Prerequisite Knowledge Separation (Fairness & Zero Context Pollution)
 
 1. **Layer 1 — Repository `docs/` (Shared by `vanilla` and `agent-trunk`, never always-on)**:
-   - `track-d/docs/architecture.md`: module map, frozen `packages/public-contract`, upstream `AuthContext`, nightly closure (`02:00–05:00 JST`) & AM 5:00 JST business-day rollover.
+   - `track-d/docs/architecture.md`: module map, frozen `packages/public-contract`, upstream `AuthContext` (`userId` only) + backend `packages/user-db` stub (`registeredAt`, `contractTier`), nightly closure (`02:00–05:00 JST`) & AM 5:00 JST business-day rollover.
    - `track-d/docs/legacy-contracts.md`: existence & schema of `legacy_grandfathered` contracts.
    - `track-d/docs/provider-b-api.md`: New Provider B client API & vendor error codes (`B_*`).
    - `track-d/docs/webhook-operations.md`: current `apps/worker` webhook & daily batch baseline.

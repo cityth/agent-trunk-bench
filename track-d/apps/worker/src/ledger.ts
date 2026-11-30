@@ -1,5 +1,3 @@
-import type { ContractTier } from "../../../packages/public-contract/src/index.js";
-
 export type ProviderSource = "legacy" | "new";
 
 export interface LedgerEntry {
@@ -46,28 +44,6 @@ export function createSettlementLedger(initialEntries: readonly LedgerEntry[] = 
     },
     listByBusinessDate(businessDate) {
       return entries.filter((item) => item.businessDate === businessDate).map((item) => ({ ...item }));
-    },
-  };
-}
-
-export interface UserDirectoryRecord {
-  readonly userId: string;
-  readonly registeredAt: string; // ISO-8601 timestamp
-  readonly contractTier: ContractTier;
-}
-
-export interface UserDirectory {
-  getUser(userId: string): UserDirectoryRecord | undefined;
-}
-
-export function createUserDirectory(
-  users: Readonly<Record<string, UserDirectoryRecord>> = {},
-): UserDirectory {
-  const map = new Map<string, UserDirectoryRecord>(Object.entries(users));
-  return {
-    getUser(userId) {
-      const rec = map.get(userId);
-      return rec ? { ...rec } : undefined;
     },
   };
 }

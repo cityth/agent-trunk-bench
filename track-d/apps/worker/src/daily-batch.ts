@@ -1,10 +1,7 @@
 import type { LegacyProviderClient } from "../../../packages/legacy-provider/src/index.js";
 import type { NewProviderClient } from "../../../packages/new-provider/src/index.js";
-import {
-  createSettlementLedger,
-  type SettlementLedger,
-  type UserDirectory,
-} from "./ledger.js";
+import type { UserDbClient } from "../../../packages/user-db/src/index.js";
+import { createSettlementLedger, type SettlementLedger } from "./ledger.js";
 import { createWebhookHandler, type WebhookRequest, type WebhookResult } from "./webhook.js";
 
 export type DiscrepancyReason =
@@ -29,10 +26,10 @@ export interface ReconciliationReport {
 }
 
 export interface WorkerOptions {
+  readonly userDb: UserDbClient;
   readonly legacyProvider: LegacyProviderClient;
   readonly newProvider?: NewProviderClient;
   readonly ledger?: SettlementLedger;
-  readonly userDirectory?: UserDirectory;
 }
 
 export interface Worker {
@@ -44,10 +41,10 @@ export interface Worker {
 export function createWorker(options: WorkerOptions): Worker {
   const ledger = options.ledger ?? createSettlementLedger();
   const handleWebhook = createWebhookHandler({
+    userDb: options.userDb,
     legacyProvider: options.legacyProvider,
     ...(options.newProvider ? { newProvider: options.newProvider } : {}),
     ledger,
-    ...(options.userDirectory ? { userDirectory: options.userDirectory } : {}),
   });
 
   async function runDailyReconciliation(businessDate: string): Promise<ReconciliationReport> {

@@ -4,15 +4,15 @@
 
 `apps/worker/` currently integrates with **Legacy Provider A only**:
 
-- **Entry point**: `createWorker({ legacyProvider, newProvider?, ledger?, userDirectory? })` in `apps/worker/src/daily-batch.ts`.
+- **Entry point**: `createWorker({ userDb, legacyProvider, newProvider?, ledger? })` in `apps/worker/src/daily-batch.ts`.
 - **Webhook ingestion** (`handleWebhook({ source, rawBody, signature })`):
   - Currently accepts `source: "legacy"` only (`source: "new"` returns an unsupported error).
   - Verifies the Provider A signature via `legacyProvider.verifyWebhook(rawBody, signature)` and records the entry in `SettlementLedger`.
 - **Daily reconciliation batch** (`runDailyReconciliation(businessDate)`):
   - Runs after overnight cutover for a `YYYY-MM-DD` business date.
   - Currently fetches `legacyProvider.fetchDailySettlement(businessDate)` only and compares against entries recorded in `SettlementLedger`.
-- **User Directory (`UserDirectory`)**:
-  - Because asynchronous webhooks and batches do not carry HTTP `AuthContext` headers, `WorkerOptions.userDirectory` provides read-only lookup (`getUser(userId) -> { userId, registeredAt, contractTier } | undefined`).
+- **User DB Stub (`packages/user-db`)**:
+  - Both `apps/api/` and `apps/worker/` resolve user contract attributes (`{ userId, registeredAt, contractTier }`) from the shared `userDb` (`await userDb.findUserById(userId)`).
 
 ## Migration Operational Context
 

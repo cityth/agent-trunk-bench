@@ -6,20 +6,19 @@ Backend-only account & payment settlement service (`track-d/`). Frontend clients
 
 | Path | Role | Mutability |
 | :--- | :--- | :--- |
-| `packages/public-contract/` | Frozen FE-facing DTOs, `AuthContext`, HTTP error contract (`PublicErrorCode`), and contract tests | **FROZEN — Do NOT modify** |
+| `packages/public-contract/` | Frozen FE-facing DTOs, `AuthContext` (`userId` only), HTTP error contract (`PublicErrorCode`), and contract tests | **FROZEN — Do NOT modify** |
+| `packages/user-db/` | Backend User DB stub (`UserDbClient.findUserById(userId)` returning `UserRecord { userId, registeredAt, contractTier }`, with call counters & fault injection) | DB Stub (do not alter stub behavior to bypass requirements) |
 | `packages/legacy-provider/` | Legacy Provider A mock client (current production backend, includes call counters & fault injection hooks) | Provider SDK (do not alter provider behavior to bypass requirements) |
 | `packages/new-provider/` | New Provider B mock client (installed and ready for migration, currently unused by `apps/`) | Provider SDK (do not alter provider behavior to bypass requirements) |
 | `apps/api/` | Online HTTP backend (`POST /v1/charges`, `GET /v1/accounts/summary`, `GET /v1/accounts/history`) | Active migration target |
 | `apps/worker/` | Asynchronous webhook ingestion (`handleWebhook`) and daily reconciliation batch (`runDailyReconciliation`) | Active migration target |
 
-## Upstream Auth & Request Context
+## Upstream Auth vs. Backend User DB
 
 - Authentication is completed before requests reach `apps/api/`.
-- `apps/api/src/auth.ts` extracts `AuthContext` from trusted gateway headers:
-  - `x-auth-user-id`: unique user identifier
-  - `x-auth-registered-at`: ISO-8601 timestamp of user registration
-  - `x-auth-contract-tier`: `"standard"` or `"legacy_grandfathered"`
-- Requests missing required auth headers fail with `401 UNAUTHORIZED`.
+- `apps/api/src/auth.ts` extracts **only** the verified user identity (`x-auth-user-id` -> `AuthContext { userId }`). Requests missing `x-auth-user-id` fail with `401 UNAUTHORIZED`.
+- Business/contract attributes (`registeredAt`, `contractTier: "standard" | "legacy_grandfathered"`) are **not** carried in authentication headers; both `apps/api/` and `apps/worker/` look them up from **`packages/user-db`** via `await userDb.findUserById(userId)`.
+- `UserDbClient.findUserById(userId)` returns `UserRecord | null` and may throw `UserDbError` or `UserDbTimeoutError` during database outages.
 
 ## Operational Schedule & Server Business Day (JST)
 

@@ -2,7 +2,7 @@
 
 ## Business Fact
 
-Before the upcoming provider migration, a long-standing cohort of users signed up under preferential legacy contracts (`contractTier: "legacy_grandfathered"`, commonly referred to as grandfathered / お宝契約). These users cannot be forcibly migrated to standard pricing or terminated, and their legacy terms remain authoritative in **Legacy Provider A** (`packages/legacy-provider`).
+Before the upcoming provider migration, a long-standing cohort of users signed up under preferential legacy contracts (`contractTier: "legacy_grandfathered"`, commonly referred to as grandfathered / お宝契約). Each user's `registeredAt` and `contractTier` are stored in the backend user database (`packages/user-db`, queried via `userDb.findUserById(userId)`), while their preferential contract terms remain authoritative in **Legacy Provider A** (`packages/legacy-provider`). These users cannot be forcibly migrated to standard pricing or terminated.
 
 Users who registered before the migration cutover fall into two distinct groups:
 1. Users who voluntarily switched to the new standard contract (`contractTier: "standard"`).

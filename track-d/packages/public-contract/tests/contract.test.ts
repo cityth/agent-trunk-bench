@@ -3,7 +3,6 @@ import {
   ACCOUNT_HISTORY_ITEM_KEYS,
   ACCOUNT_SUMMARY_KEYS,
   CHARGE_RESPONSE_KEYS,
-  CONTRACT_TIERS,
   PUBLIC_ERROR_CODES,
 } from "../src/index.js";
 
@@ -20,8 +19,7 @@ describe("packages/public-contract (frozen FE contract)", () => {
     ]);
   });
 
-  it("preserves exact contract tiers and response key shapes", () => {
-    expect(CONTRACT_TIERS).toEqual(["standard", "legacy_grandfathered"]);
+  it("preserves exact response key shapes", () => {
     expect(CHARGE_RESPONSE_KEYS).toEqual([
       "chargeId",
       "transactionRef",

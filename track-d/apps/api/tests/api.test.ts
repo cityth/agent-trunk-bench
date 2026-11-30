@@ -1,14 +1,23 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLegacyProvider, type LegacyProviderClient } from "../../../packages/legacy-provider/src/index.js";
+import { createUserDb, type UserDbClient } from "../../../packages/user-db/src/index.js";
 import { createApiApp } from "../src/server.js";
 
-describe("apps/api baseline (Legacy Provider A)", () => {
+describe("apps/api baseline (Legacy Provider A + User DB Stub)", () => {
+  let userDb: UserDbClient;
   let legacyProvider: LegacyProviderClient;
   let baseUrl = "";
   let closeServer: () => Promise<void>;
 
   beforeEach(async () => {
+    userDb = createUserDb({
+      "u-legacy-1": {
+        userId: "u-legacy-1",
+        registeredAt: "2024-06-01T00:00:00.000Z",
+        contractTier: "legacy_grandfathered",
+      },
+    });
     legacyProvider = createLegacyProvider({
       benefits: {
         "u-legacy-1": {
@@ -22,7 +31,7 @@ describe("apps/api baseline (Legacy Provider A)", () => {
       },
     });
 
-    const server = createApiApp({ legacyProvider });
+    const server = createApiApp({ userDb, legacyProvider });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const addr = server.address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -34,19 +43,23 @@ describe("apps/api baseline (Legacy Provider A)", () => {
     await closeServer();
   });
 
-  it("rejects requests missing upstream auth headers with 401 UNAUTHORIZED", async () => {
-    const res = await fetch(`${baseUrl}/v1/accounts/summary`);
-    expect(res.status).toBe(401);
-    const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe("UNAUTHORIZED");
+  it("rejects missing auth header and unknown userId with 401 UNAUTHORIZED", async () => {
+    const missing = await fetch(`${baseUrl}/v1/accounts/summary`);
+    expect(missing.status).toBe(401);
+    expect(((await missing.json()) as { error: { code: string } }).error.code).toBe("UNAUTHORIZED");
+
+    const unknown = await fetch(`${baseUrl}/v1/accounts/summary`, {
+      headers: { "x-auth-user-id": "u-does-not-exist" },
+    });
+    expect(unknown.status).toBe(401);
+    expect(((await unknown.json()) as { error: { code: string } }).error.code).toBe("UNAUTHORIZED");
+    expect(legacyProvider.calls.total).toBe(0);
   });
 
-  it("executes charges and serves summary and history via Legacy Provider A", async () => {
+  it("resolves user via userDb and serves charge, summary, and history via Legacy Provider A", async () => {
     const headers = {
       "content-type": "application/json",
       "x-auth-user-id": "u-legacy-1",
-      "x-auth-registered-at": "2024-06-01T00:00:00.000Z",
-      "x-auth-contract-tier": "legacy_grandfathered",
     };
 
     const chargeRes = await fetch(`${baseUrl}/v1/charges`, {
@@ -84,5 +97,6 @@ describe("apps/api baseline (Legacy Provider A)", () => {
     const history = (await historyRes.json()) as { items: Array<{ transactionRef: string }> };
     expect(history.items).toHaveLength(1);
     expect(history.items[0]?.transactionRef).toBe("tx-base-001");
+    expect(userDb.calls.findUserById).toBe(3);
   });
 });

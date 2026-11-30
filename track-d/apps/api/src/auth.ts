@@ -1,10 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import {
-  CONTRACT_TIERS,
-  type AuthContext,
-  type ContractTier,
-  type PublicErrorBody,
-} from "../../../packages/public-contract/src/index.js";
+import type { AuthContext, PublicErrorBody } from "../../../packages/public-contract/src/index.js";
 
 export type AuthParseResult =
   | { readonly ok: true; readonly context: AuthContext }
@@ -18,53 +13,22 @@ function firstHeader(headers: IncomingHttpHeaders, name: string): string | undef
   return typeof raw === "string" ? raw.trim() : undefined;
 }
 
-function isContractTier(value: string): value is ContractTier {
-  return (CONTRACT_TIERS as readonly string[]).includes(value);
-}
-
 /**
- * Parses upstream API Gateway authentication headers into a validated AuthContext.
- * Authentication itself is already terminated before traffic reaches apps/api.
+ * Parses upstream API Gateway authentication identity header into AuthContext.
+ * Authentication is terminated upstream; business attributes (registeredAt, contractTier)
+ * are resolved from packages/user-db on the backend rather than trusted from headers.
  */
 export function parseAuthContext(headers: IncomingHttpHeaders): AuthParseResult {
   const userId = firstHeader(headers, "x-auth-user-id");
-  const registeredAt = firstHeader(headers, "x-auth-registered-at");
-  const contractTier = firstHeader(headers, "x-auth-contract-tier");
 
-  if (!userId || !registeredAt || !contractTier) {
+  if (!userId) {
     return {
       ok: false,
       status: 401,
       body: {
         error: {
           code: "UNAUTHORIZED",
-          message: "Missing required upstream authentication headers.",
-        },
-      },
-    };
-  }
-
-  if (Number.isNaN(Date.parse(registeredAt))) {
-    return {
-      ok: false,
-      status: 401,
-      body: {
-        error: {
-          code: "UNAUTHORIZED",
-          message: "Invalid x-auth-registered-at timestamp.",
-        },
-      },
-    };
-  }
-
-  if (!isContractTier(contractTier)) {
-    return {
-      ok: false,
-      status: 401,
-      body: {
-        error: {
-          code: "UNAUTHORIZED",
-          message: "Invalid x-auth-contract-tier header.",
+          message: "Missing required upstream authentication header (x-auth-user-id).",
         },
       },
     };
@@ -72,10 +36,6 @@ export function parseAuthContext(headers: IncomingHttpHeaders): AuthParseResult 
 
   return {
     ok: true,
-    context: {
-      userId,
-      registeredAt,
-      contractTier,
-    },
+    context: { userId },
   };
 }

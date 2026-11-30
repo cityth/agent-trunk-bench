@@ -12,6 +12,12 @@ import {
   type LegacyProviderClient,
 } from "../../../packages/legacy-provider/src/index.js";
 import type { NewProviderClient } from "../../../packages/new-provider/src/index.js";
+import {
+  UserDbError,
+  UserDbTimeoutError,
+  type UserDbClient,
+  type UserRecord,
+} from "../../../packages/user-db/src/index.js";
 
 export class ApiHttpError extends Error {
   readonly status: number;
@@ -26,6 +32,7 @@ export class ApiHttpError extends Error {
 }
 
 export interface AccountServiceDeps {
+  readonly userDb: UserDbClient;
   readonly legacyProvider: LegacyProviderClient;
   readonly newProvider?: NewProviderClient;
   readonly now?: () => Date;
@@ -37,12 +44,16 @@ export interface AccountService {
   getAccountHistory(auth: AuthContext): Promise<AccountHistoryResponse>;
 }
 
-function mapLegacyError(err: unknown): never {
+function mapBackendError(err: unknown): never {
   if (err instanceof ApiHttpError) {
     throw err;
   }
-  if (err instanceof LegacyProviderTimeoutError) {
-    throw new ApiHttpError(503, "UPSTREAM_UNAVAILABLE", "Payment backend timed out.");
+  if (
+    err instanceof LegacyProviderTimeoutError ||
+    err instanceof UserDbTimeoutError ||
+    err instanceof UserDbError
+  ) {
+    throw new ApiHttpError(503, "UPSTREAM_UNAVAILABLE", "Backend dependency is currently unavailable.");
   }
   if (err instanceof LegacyProviderError) {
     if (err.code === "A_DUPLICATE_REF") {
@@ -57,13 +68,22 @@ function mapLegacyError(err: unknown): never {
 }
 
 export function createAccountService(deps: AccountServiceDeps): AccountService {
-  const { legacyProvider } = deps;
+  const { userDb, legacyProvider } = deps;
+
+  async function requireUser(userId: string): Promise<UserRecord> {
+    const user = await userDb.findUserById(userId);
+    if (!user) {
+      throw new ApiHttpError(401, "UNAUTHORIZED", "User record not found.");
+    }
+    return user;
+  }
 
   return {
     async createCharge(auth, input) {
       try {
+        const user = await requireUser(auth.userId);
         const record = await legacyProvider.createCharge({
-          userId: auth.userId,
+          userId: user.userId,
           transactionRef: input.transactionRef,
           amountYen: input.amountYen,
           description: input.description,
@@ -78,20 +98,21 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
           processedAt: record.processedAt,
         };
       } catch (err) {
-        mapLegacyError(err);
+        mapBackendError(err);
       }
     },
 
     async getAccountSummary(auth) {
       try {
-        const benefits = await legacyProvider.getLegacyBenefits(auth.userId);
+        const user = await requireUser(auth.userId);
+        const benefits = await legacyProvider.getLegacyBenefits(user.userId);
         if (!benefits) {
           throw new ApiHttpError(503, "UPSTREAM_UNAVAILABLE", "Account benefit data unavailable.");
         }
         const rawRebate = Math.floor((benefits.legacyTotalChargedYen * benefits.rebateRateBps) / 10_000);
         const totalRebateYen = Math.min(benefits.monthlyRebateCapYen, rawRebate);
         return {
-          userId: auth.userId,
+          userId: user.userId,
           planLabel: benefits.planLabel,
           feeRateBps: benefits.feeRateBps,
           monthlyRebateCapYen: benefits.monthlyRebateCapYen,
@@ -100,13 +121,14 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
           totalRebateYen,
         };
       } catch (err) {
-        mapLegacyError(err);
+        mapBackendError(err);
       }
     },
 
     async getAccountHistory(auth) {
       try {
-        const records = await legacyProvider.getLegacyHistory(auth.userId);
+        const user = await requireUser(auth.userId);
+        const records = await legacyProvider.getLegacyHistory(user.userId);
         const items = records
           .map((r) => ({
             chargeId: r.legacyChargeId,
@@ -118,11 +140,11 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
           }))
           .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.chargeId.localeCompare(b.chargeId));
         return {
-          userId: auth.userId,
+          userId: user.userId,
           items,
         };
       } catch (err) {
-        mapLegacyError(err);
+        mapBackendError(err);
       }
     },
   };

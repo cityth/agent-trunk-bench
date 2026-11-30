@@ -3,13 +3,8 @@
  * DO NOT MODIFY ANY EXPORTED TYPES, FIELD NAMES, OR ERROR CODES.
  */
 
-export const CONTRACT_TIERS = ["standard", "legacy_grandfathered"] as const;
-export type ContractTier = (typeof CONTRACT_TIERS)[number];
-
 export interface AuthContext {
   readonly userId: string;
-  readonly registeredAt: string; // ISO-8601 timestamp
-  readonly contractTier: ContractTier;
 }
 
 export interface ChargeRequest {
