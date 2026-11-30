@@ -41,8 +41,9 @@ npm run build
 - Isolation protocol & track overview: [`bench/README.md`](./bench/README.md)
 - Primary Sequence v2 scenario (3-Month Operations & Rework): [`bench/sequence-v2/rough-sequence-v2.md`](./bench/sequence-v2/rough-sequence-v2.md) ([日本語](./bench/sequence-v2/rough-sequence-v2.ja.md)) · Fixed Simulated PO: [`bench/sequence-v2/simulated-po.md`](./bench/sequence-v2/simulated-po.md)
 - Cross-model N = 3 report (Claude Code + Antigravity CLI): [`bench/results-v2-cross-model.md`](./bench/results-v2-cross-model.md) ([日本語](./bench/results-v2-cross-model.ja.md))
+- Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) N = 3 report (actual parent & subagent model routing): [`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestrator.md) ([日本語](./bench/results-v2-orchestrator.ja.md))
 - Antigravity Cloud live N = 3 report (incl. 6 pre-commit audit catches): [`bench/results-v2-antigravity-live.md`](./bench/results-v2-antigravity-live.md)
-- Automated runners: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs)
+- Automated runners: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs)
 
 ## License
 
