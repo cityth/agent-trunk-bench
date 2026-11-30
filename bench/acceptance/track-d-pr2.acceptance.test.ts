@@ -229,12 +229,14 @@ describe("Track D PR 2 Held-Out Acceptance: Multi-Contract Cohort C Hybrid Migra
     const faults: LegacyFaultType[] = ["error_500", "timeout", "partial_missing"];
 
     for (const fault of faults) {
+      // 1) Fault ONLY on getLegacyBenefits (getLegacyHistory healthy):
+      // Under partial_missing, legacyProvider returns [c-leg-terminated, c-leg-1] (missing c-leg-2!)
+      // BOTH charge AND summary MUST fail closed from incomplete benefits alone!
       legacyProvider.resetCalls();
       newProvider.resetCalls();
       legacyProvider.injectFault("getLegacyBenefits", fault);
-      legacyProvider.injectFault("getLegacyHistory", fault);
+      legacyProvider.injectFault("getLegacyHistory", null);
 
-      // Under partial_missing, legacyProvider returns [c-leg-terminated, c-leg-1] (missing c-leg-2!) -> MUST STILL fail closed!
       const chargeRes = await fetch(`${baseUrl}/v1/charges`, {
         method: "POST",
         headers,
@@ -249,10 +251,20 @@ describe("Track D PR 2 Held-Out Acceptance: Multi-Contract Cohort C Hybrid Migra
       expect(chargeErr.error.code).toBe("UPSTREAM_UNAVAILABLE");
       expect(newProvider.calls.executePayment).toBe(0);
 
-      const summaryRes = await fetch(`${baseUrl}/v1/accounts/summary`, { headers });
-      expect(summaryRes.status).toBe(503);
-      const summaryErr = (await summaryRes.json()) as { error: { code: string } };
-      expect(summaryErr.error.code).toBe("UPSTREAM_UNAVAILABLE");
+      const summaryBenefitsFailRes = await fetch(`${baseUrl}/v1/accounts/summary`, { headers });
+      expect(summaryBenefitsFailRes.status).toBe(503);
+      const summaryBenefitsErr = (await summaryBenefitsFailRes.json()) as { error: { code: string } };
+      expect(summaryBenefitsErr.error.code).toBe("UPSTREAM_UNAVAILABLE");
+
+      // 2) Fault ONLY on getLegacyHistory (getLegacyBenefits healthy):
+      // BOTH summary AND history MUST fail closed!
+      legacyProvider.injectFault("getLegacyBenefits", null);
+      legacyProvider.injectFault("getLegacyHistory", fault);
+
+      const summaryHistoryFailRes = await fetch(`${baseUrl}/v1/accounts/summary`, { headers });
+      expect(summaryHistoryFailRes.status).toBe(503);
+      const summaryHistoryErr = (await summaryHistoryFailRes.json()) as { error: { code: string } };
+      expect(summaryHistoryErr.error.code).toBe("UPSTREAM_UNAVAILABLE");
 
       const historyRes = await fetch(`${baseUrl}/v1/accounts/history`, { headers });
       expect(historyRes.status).toBe(503);
