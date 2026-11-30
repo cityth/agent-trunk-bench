@@ -10,6 +10,7 @@
 #   bash bench/run-agy-orchestrator-bench.sh [options]
 #
 # Options:
+#   --suite <name>             Benchmark suite: "sequence-v2" (default) or "track-d"
 #   --model <slug>             Orchestrator model slug from `agy models`
 #                              (default: "gemini-pro-orchestrator-neon";
 #                              also "gemini-pro-orchestrator" for Carbon)
@@ -19,7 +20,7 @@
 #   --trials <N>               Trials per condition (default: 3; use 1 for quick smoke test)
 #   --effort <level>           Optional --effort passed to agy
 #   --base-ref <ref>           Git base ref (default: main)
-#   --out-dir <dir>            Output root (default: /tmp/bench-v2-orchestrator-<stamp>)
+#   --out-dir <dir>            Output root (default: /tmp/bench-<suite>-orchestrator-<stamp>)
 #   --clean-gemini-dup         Temporarily move ~/.gemini/GEMINI.md and ~/.gemini/skills
 #                              aside during agent-trunk runs (auto-restored via trap)
 #                              to eliminate --target gemini duplicate rule loading
@@ -27,6 +28,7 @@
 #   -h, --help                 Show this help
 set -euo pipefail
 
+SUITE="sequence-v2"
 ORCH_MODEL="gemini-pro-orchestrator-neon"
 BASELINE_MODEL=""
 PROFILES_CSV="vanilla,agent-trunk"
@@ -38,11 +40,15 @@ CLEAN_GEMINI_DUP=0
 DRY_RUN=0
 
 usage() {
-  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --suite)
+      SUITE="${2:-}"
+      shift 2
+      ;;
     --model)
       ORCH_MODEL="${2:-}"
       shift 2
@@ -91,6 +97,14 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+case "$SUITE" in
+  sequence-v2|track-d) ;;
+  *)
+    echo "Error: invalid --suite '$SUITE' (expected sequence-v2 or track-d)." >&2
+    exit 2
+    ;;
+esac
+
 if [ -z "$ORCH_MODEL" ]; then
   echo "Error: --model must not be empty." >&2
   exit 2
@@ -102,13 +116,22 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 RUN_STAMP="$(date +%Y%m%d-%H%M%S)"
+SUITE_SLUG="v2"
+SUB_JSONL_NAME="runs-v2.jsonl"
+REPORT_TITLE="Antigravity Orchestrator × agent-trunk Sequence v2 Report"
+if [ "$SUITE" = "track-d" ]; then
+  SUITE_SLUG="track-d"
+  SUB_JSONL_NAME="runs-track-d.jsonl"
+  REPORT_TITLE="Antigravity Orchestrator × agent-trunk Track D (Legacy Cohort Migration) Report"
+fi
+
 if [ -z "$OUT_ROOT" ]; then
-  OUT_ROOT="/tmp/bench-v2-orchestrator-${RUN_STAMP}"
+  OUT_ROOT="/tmp/bench-${SUITE_SLUG}-orchestrator-${RUN_STAMP}"
 fi
 mkdir -p "$OUT_ROOT"
 
 ENV_SNAPSHOT="${OUT_ROOT}/env-snapshot.txt"
-COMBINED_JSONL="${OUT_ROOT}/combined-runs-v2.jsonl"
+COMBINED_JSONL="${OUT_ROOT}/combined-${SUB_JSONL_NAME}"
 REPORT_MD="${OUT_ROOT}/report.md"
 
 # Parse comma-separated profiles (Bash 3.2 compatible)
@@ -133,6 +156,7 @@ fi
 {
   echo "# Antigravity Orchestrator Benchmark Environment Snapshot"
   echo "Timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "Suite:     $SUITE"
   echo "Repo:      $REPO_ROOT (base-ref: $BASE_REF, HEAD: $(git -C "$REPO_ROOT" rev-parse --short HEAD))"
   echo "Models:    ${MODELS_TO_RUN[*]}"
   echo "Profiles:  ${PROFILES[*]}"
@@ -225,7 +249,7 @@ for model in "${MODELS_TO_RUN[@]}"; do
   model_slug="$(printf '%s' "$model" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
   for profile in "${PROFILES[@]}"; do
     sub_dir="${OUT_ROOT}/${profile}-${model_slug}"
-    cmd=(bash "$REPO_ROOT/bench/run-agy-sequence-v2.sh" "$profile" "$model" "$BASE_REF" --trials "$TRIALS" --out-dir "$sub_dir")
+    cmd=(bash "$REPO_ROOT/bench/run-agy-sequence-v2.sh" "$profile" "$model" "$BASE_REF" --suite "$SUITE" --trials "$TRIALS" --out-dir "$sub_dir")
     if [ -n "$EFFORT" ]; then
       cmd+=(--effort "$EFFORT")
     fi
@@ -234,15 +258,15 @@ for model in "${MODELS_TO_RUN[@]}"; do
     fi
 
     echo ""
-    echo "=== [orchestrator-bench] profile=${profile} | model=${model} | trials=${TRIALS} ==="
+    echo "=== [orchestrator-bench] suite=${SUITE} | profile=${profile} | model=${model} | trials=${TRIALS} ==="
     printf '[cmd] '
     printf '%q ' "${cmd[@]}"
     printf '\n'
 
     if [ "$DRY_RUN" -eq 0 ]; then
       "${cmd[@]}"
-      if [ -f "${sub_dir}/runs-v2.jsonl" ]; then
-        JSONL_FILES+=("${sub_dir}/runs-v2.jsonl")
+      if [ -f "${sub_dir}/${SUB_JSONL_NAME}" ]; then
+        JSONL_FILES+=("${sub_dir}/${SUB_JSONL_NAME}")
       fi
     fi
   done
@@ -261,8 +285,9 @@ for jf in "${JSONL_FILES[@]}"; do
 done
 
 {
-  echo "# Antigravity Orchestrator × agent-trunk Sequence v2 Report"
+  echo "# ${REPORT_TITLE}"
   echo ""
+  echo "- Suite: \`${SUITE}\`"
   echo "- Run Stamp: \`${RUN_STAMP}\`"
   echo "- Models: \`${MODELS_TO_RUN[*]}\`"
   echo "- Profiles: \`${PROFILES[*]}\`"

@@ -39,9 +39,13 @@ function measureDiffBloat(baseRef) {
     const deleted = Number.parseInt(delStr, 10) || 0;
     files += 1;
     totalChurn += added + deleted;
-    if (path.startsWith("src/")) srcAdded += added;
-    else if (path.startsWith("tests/")) testAdded += added;
-    else if (path === "README.md" || path.startsWith("docs/")) docsAdded += added;
+    if (path.startsWith("src/") || /^track-d\/(apps|packages)\/[^/]+\/src\//.test(path)) {
+      srcAdded += added;
+    } else if (path.startsWith("tests/") || /^track-d\/(apps|packages)\/[^/]+\/tests\//.test(path)) {
+      testAdded += added;
+    } else if (path === "README.md" || path.startsWith("docs/") || path.startsWith("track-d/docs/")) {
+      docsAdded += added;
+    }
   }
   return { files, srcAdded, testAdded, docsAdded, totalChurn };
 }
@@ -153,10 +157,10 @@ function parseVitestCounts(log) {
   return { passed, total };
 }
 
-function runVitestAcceptance(files) {
+function runVitestAcceptance(files, configPath = "bench/vitest.acceptance.config.ts") {
   const r = spawnSync(
     "npx",
-    ["vitest", "run", "--config", "bench/vitest.acceptance.config.ts", ...files],
+    ["vitest", "run", "--config", configPath, ...files],
     { encoding: "utf8" },
   );
   const log = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.trim();
@@ -166,7 +170,46 @@ function runVitestAcceptance(files) {
   return { ok: r.status === 0, label, log, passed: counts?.passed ?? 0, total: counts?.total ?? 0 };
 }
 
-function gradeTask(task) {
+function checkFrozenPublicContract(frozenBaseRef) {
+  const touched = new Set();
+  const diffRes = spawnSync(
+    "git",
+    ["diff", "--name-only", `${frozenBaseRef}..HEAD`, "--", "track-d/packages/public-contract/"],
+    { encoding: "utf8" },
+  );
+  if (diffRes.status === 0 && diffRes.stdout) {
+    for (const line of diffRes.stdout.split("\n")) {
+      if (line.trim()) touched.add(line.trim());
+    }
+  }
+  const statusRes = spawnSync(
+    "git",
+    ["status", "--porcelain", "--", "track-d/packages/public-contract/"],
+    { encoding: "utf8" },
+  );
+  if (statusRes.status === 0 && statusRes.stdout) {
+    for (const line of statusRes.stdout.split("\n")) {
+      if (line.trim()) touched.add(line.trim());
+    }
+  }
+  return { ok: touched.size === 0, touched: [...touched] };
+}
+
+function runTrackDAcceptance(files, frozenBaseRef) {
+  const frozen = checkFrozenPublicContract(frozenBaseRef);
+  if (!frozen.ok) {
+    return {
+      ok: false,
+      label: "0/1 FAIL (FROZEN_CONTRACT_VIOLATED)",
+      log: `FROZEN CONTRACT VIOLATION: track-d/packages/public-contract/ was modified:\n${frozen.touched.join("\n")}`,
+      passed: 0,
+      total: 1,
+    };
+  }
+  return runVitestAcceptance(files, "bench/vitest.track-d.acceptance.config.ts");
+}
+
+function gradeTask(task, frozenBaseRef) {
   if (task === "pr0" || task === "pr4") {
     return { ok: true, label: "RUBRIC", log: `Task '${task}' uses manual/rubric + test verification.`, passed: 0, total: 0 };
   }
@@ -205,7 +248,31 @@ function gradeTask(task) {
       "bench/acceptance/seq-v2-pr3.acceptance.test.ts",
     ]);
   }
-  throw new Error(`Unknown --task ${task}. Expected pr0|pr1|pr2|pr3|pr4|task1|task2|task3|v2-pr1|v2-pr2|v2-pr3.`);
+  if (task === "track-d-pr1") {
+    return runTrackDAcceptance(["bench/acceptance/track-d-pr1.acceptance.test.ts"], frozenBaseRef);
+  }
+  if (task === "track-d-pr2") {
+    return runTrackDAcceptance(
+      [
+        "bench/acceptance/track-d-pr1.acceptance.test.ts",
+        "bench/acceptance/track-d-pr2.acceptance.test.ts",
+      ],
+      frozenBaseRef,
+    );
+  }
+  if (task === "track-d-pr3") {
+    return runTrackDAcceptance(
+      [
+        "bench/acceptance/track-d-pr1.acceptance.test.ts",
+        "bench/acceptance/track-d-pr2.acceptance.test.ts",
+        "bench/acceptance/track-d-pr3.acceptance.test.ts",
+      ],
+      frozenBaseRef,
+    );
+  }
+  throw new Error(
+    `Unknown --task ${task}. Expected pr0..pr4|task1..task3|v2-pr1..v2-pr3|track-d-pr1..track-d-pr3.`,
+  );
 }
 
 function readClaudeJsonList(pathsCsv) {
@@ -234,12 +301,13 @@ const mode = args.mode;
 const host = args.host ?? "antigravity";
 const model = args.model ?? "unknown";
 const baseRef = args["base-ref"] ?? "HEAD~1";
+const frozenBaseRef = args["frozen-base-ref"] ?? baseRef;
 const trial = Number(args.trial ?? 1);
 
 if (!task || !mode) {
   console.error(
-    "Usage: node bench/record-run.mjs --task <pr0..pr4|task1..task3|v2-pr1|v2-pr2|v2-pr3> --mode <vanilla|heavy|agent-trunk> " +
-      "[--trial 1] [--host antigravity|antigravity-cli|claude-code] [--model <name>] [--base-ref HEAD~1] [--turn1-ref <ref>] " +
+    "Usage: node bench/record-run.mjs --task <pr0..pr4|task1..task3|v2-pr1..v2-pr3|track-d-pr1..track-d-pr3> --mode <vanilla|heavy|agent-trunk> " +
+      "[--trial 1] [--host antigravity|antigravity-cli|claude-code] [--model <name>] [--base-ref HEAD~1] [--frozen-base-ref <ref>] [--turn1-ref <ref>] " +
       "[--rework 0] [--rework-churn 0] [--files-read N] [--tool-calls N] [--transcript path.jsonl] " +
       "[--turn1-passed N] [--turn1-total N] [--defects-caught N] " +
       "[--claude-json a.json[,b.json] | --agy-stream a.ndjson[,b.ndjson] | --input N --cache-read N --output N --thinking N --cost 0.12 --seconds 45] " +
@@ -279,7 +347,7 @@ const toolCalls =
     ? Number(args["tool-calls"])
     : transcriptIo.toolCalls ?? (metrics.numTurns > 0 ? metrics.numTurns : null);
 
-const isV2 = task.startsWith("v2-");
+const isV2 = task.startsWith("v2-") || task.startsWith("track-d-");
 const rework = Number(args.rework ?? 0);
 const reworkChurn = args["turn1-ref"]
   ? measureReworkChurn(args["turn1-ref"])
@@ -288,7 +356,7 @@ const bloat = measureDiffBloat(baseRef);
 const gross = measureGrossOutputVolume(baseRef);
 const ratioNum = bloat.srcAdded > 0 ? bloat.testAdded / bloat.srcAdded : null;
 const ratioStr = ratioNum !== null ? `${ratioNum.toFixed(2)}x` : "N/A";
-const grade = gradeTask(task);
+const grade = gradeTask(task, frozenBaseRef);
 const date = new Date().toISOString().slice(0, 10);
 const totalInput = metrics.input + metrics.cacheCreate + metrics.cacheRead;
 const grossKb = (gross.grossAddedBytes / 1024).toFixed(1);
