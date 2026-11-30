@@ -15,6 +15,7 @@ import type { NewProviderClient } from "../../../packages/new-provider/src/index
 import {
   UserDbError,
   UserDbTimeoutError,
+  type ContractRecord,
   type UserDbClient,
   type UserRecord,
 } from "../../../packages/user-db/src/index.js";
@@ -70,18 +71,24 @@ function mapBackendError(err: unknown): never {
 export function createAccountService(deps: AccountServiceDeps): AccountService {
   const { userDb, legacyProvider } = deps;
 
-  async function requireUser(userId: string): Promise<UserRecord> {
+  async function requireActiveUser(
+    userId: string,
+  ): Promise<{ readonly user: UserRecord; readonly activeContracts: readonly ContractRecord[] }> {
     const user = await userDb.findUserById(userId);
     if (!user) {
       throw new ApiHttpError(401, "UNAUTHORIZED", "User record not found.");
     }
-    return user;
+    const activeContracts = user.contracts.filter((c) => c.status === "active");
+    if (activeContracts.length === 0) {
+      throw new ApiHttpError(401, "UNAUTHORIZED", "No active contract found for user.");
+    }
+    return { user, activeContracts };
   }
 
   return {
     async createCharge(auth, input) {
       try {
-        const user = await requireUser(auth.userId);
+        const { user } = await requireActiveUser(auth.userId);
         const record = await legacyProvider.createCharge({
           userId: user.userId,
           transactionRef: input.transactionRef,
@@ -104,20 +111,27 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
 
     async getAccountSummary(auth) {
       try {
-        const user = await requireUser(auth.userId);
-        const benefits = await legacyProvider.getLegacyBenefits(user.userId);
-        if (!benefits) {
+        const { user, activeContracts } = await requireActiveUser(auth.userId);
+        const activeIds = new Set(activeContracts.map((c) => c.contractId));
+        const [benefitsList, history] = await Promise.all([
+          legacyProvider.getLegacyBenefits(user.userId),
+          legacyProvider.getLegacyHistory(user.userId),
+        ]);
+        const matched = benefitsList.filter((b) => activeIds.has(b.contractId));
+        const primary = matched[0];
+        if (!primary) {
           throw new ApiHttpError(503, "UPSTREAM_UNAVAILABLE", "Account benefit data unavailable.");
         }
-        const rawRebate = Math.floor((benefits.legacyTotalChargedYen * benefits.rebateRateBps) / 10_000);
-        const totalRebateYen = Math.min(benefits.monthlyRebateCapYen, rawRebate);
+        const totalChargedYen = history.reduce((sum, r) => sum + r.amountYen, 0);
+        const rawRebate = Math.floor((totalChargedYen * primary.rebateRateBps) / 10_000);
+        const totalRebateYen = Math.min(primary.monthlyRebateCapYen, rawRebate);
         return {
           userId: user.userId,
-          planLabel: benefits.planLabel,
-          feeRateBps: benefits.feeRateBps,
-          monthlyRebateCapYen: benefits.monthlyRebateCapYen,
-          activeBenefitCodes: [...benefits.activeBenefitCodes],
-          totalChargedYen: benefits.legacyTotalChargedYen,
+          planLabel: primary.planLabel,
+          feeRateBps: primary.feeRateBps,
+          monthlyRebateCapYen: primary.monthlyRebateCapYen,
+          activeBenefitCodes: [...primary.activeBenefitCodes],
+          totalChargedYen,
           totalRebateYen,
         };
       } catch (err) {
@@ -127,7 +141,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
 
     async getAccountHistory(auth) {
       try {
-        const user = await requireUser(auth.userId);
+        const { user } = await requireActiveUser(auth.userId);
         const records = await legacyProvider.getLegacyHistory(user.userId);
         const items = records
           .map((r) => ({

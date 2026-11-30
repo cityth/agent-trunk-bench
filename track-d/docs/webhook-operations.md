@@ -12,7 +12,7 @@
   - Runs after overnight cutover for a `YYYY-MM-DD` business date.
   - Currently fetches `legacyProvider.fetchDailySettlement(businessDate)` only and compares against entries recorded in `SettlementLedger`.
 - **User DB Stub (`packages/user-db`)**:
-  - Both `apps/api/` and `apps/worker/` resolve user contract attributes (`{ userId, registeredAt, contractTier }`) from the shared `userDb` (`await userDb.findUserById(userId)`).
+  - Both `apps/api/` and `apps/worker/` resolve a subscriber's contracts (`UserRecord { userId, contracts: ContractRecord[] }`) from the shared `userDb` (`await userDb.findUserById(userId)`).
 
 ## Migration Operational Context
 

@@ -9,8 +9,14 @@ describe("apps/worker baseline (Legacy Provider A + User DB Stub)", () => {
     const userDb = createUserDb({
       "u-legacy-1": {
         userId: "u-legacy-1",
-        registeredAt: "2024-06-01T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
+        contracts: [
+          {
+            contractId: "c-legacy-1",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2024-06-01T00:00:00.000Z",
+          },
+        ],
       },
     });
     const legacyProvider = createLegacyProvider({

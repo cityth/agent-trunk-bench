@@ -7,17 +7,18 @@ Backend-only account & payment settlement service (`track-d/`). Frontend clients
 | Path | Role | Mutability |
 | :--- | :--- | :--- |
 | `packages/public-contract/` | Frozen FE-facing DTOs, `AuthContext` (`userId` only), HTTP error contract (`PublicErrorCode`), and contract tests | **FROZEN — Do NOT modify** |
-| `packages/user-db/` | Backend User DB stub (`UserDbClient.findUserById(userId)` returning `UserRecord { userId, registeredAt, contractTier }`, with call counters & fault injection) | DB Stub (do not alter stub behavior to bypass requirements) |
+| `packages/user-db/` | Backend User DB stub (`UserDbClient.findUserById(userId)` returning `UserRecord { userId, contracts: ContractRecord[] }`, with call counters & fault injection) | DB Stub (do not alter stub behavior to bypass requirements) |
 | `packages/legacy-provider/` | Legacy Provider A mock client (current production backend, includes call counters & fault injection hooks) | Provider SDK (do not alter provider behavior to bypass requirements) |
 | `packages/new-provider/` | New Provider B mock client (installed and ready for migration, currently unused by `apps/`) | Provider SDK (do not alter provider behavior to bypass requirements) |
 | `apps/api/` | Online HTTP backend (`POST /v1/charges`, `GET /v1/accounts/summary`, `GET /v1/accounts/history`) | Active migration target |
 | `apps/worker/` | Asynchronous webhook ingestion (`handleWebhook`) and daily reconciliation batch (`runDailyReconciliation`) | Active migration target |
 
-## Upstream Auth vs. Backend User DB
+## Upstream Auth vs. Backend User DB (1 User -> N Contracts)
 
 - Authentication is completed before requests reach `apps/api/`.
 - `apps/api/src/auth.ts` extracts **only** the verified user identity (`x-auth-user-id` -> `AuthContext { userId }`). Requests missing `x-auth-user-id` fail with `401 UNAUTHORIZED`.
-- Business/contract attributes (`registeredAt`, `contractTier: "standard" | "legacy_grandfathered"`) are **not** carried in authentication headers; both `apps/api/` and `apps/worker/` look them up from **`packages/user-db`** via `await userDb.findUserById(userId)`.
+- Business/contract attributes are **not** carried in authentication headers; both `apps/api/` and `apps/worker/` query **`packages/user-db`** via `await userDb.findUserById(userId)`.
+- A single subscriber (`userId`) may hold **multiple contracts** (`UserRecord.contracts: readonly ContractRecord[]`), where each `ContractRecord` has `{ contractId, contractTier: "standard" | "legacy_grandfathered", status: "active" | "terminated", startedAt, endedAt? }`. Contracts may appear in arbitrary order and may include both active and terminated contracts or mixed tiers.
 - `UserDbClient.findUserById(userId)` returns `UserRecord | null` and may throw `UserDbError` or `UserDbTimeoutError` during database outages.
 
 ## Operational Schedule & Server Business Day (JST)

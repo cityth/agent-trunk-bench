@@ -10,13 +10,26 @@ import {
 import { createUserDb } from "../../track-d/packages/user-db/src/index.js";
 import { createWorker } from "../../track-d/apps/worker/src/daily-batch.js";
 
-describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Reconciliation Batch", () => {
+describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Multi-Contract Daily Reconciliation Batch", () => {
   it("INV-9: deduplicates webhooks across providers by transactionRef in both A->B and B->A order, applies AM 5:00 JST business date, and rejects bad signatures", async () => {
     const userDb = createUserDb({
       "u-std-1": {
         userId: "u-std-1",
-        registeredAt: "2025-04-02T00:00:00.000Z",
-        contractTier: "standard",
+        contracts: [
+          {
+            contractId: "c-std-old-ended",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2022-01-01T00:00:00.000Z",
+            endedAt: "2025-03-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-std-1",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-04-02T00:00:00.000Z",
+          },
+        ],
       },
     });
     const legacyProvider = createLegacyProvider();
@@ -145,24 +158,70 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     expect(worker.ledger.listByBusinessDate("2025-05-02")).toHaveLength(1);
   });
 
-  it("INV-10: protects Cohort C preferential feeYen on dual webhooks via userDb and fails closed when legacy benefits or userDb fail", async () => {
+  it("INV-10: protects multi-contract Cohort C min active feeYen (80 bps, ignoring terminated 50 bps) on dual webhooks and fails closed on partial_missing or userDb error", async () => {
     const userDb = createUserDb({
-      "u-cohort-c": {
-        userId: "u-cohort-c",
-        registeredAt: "2024-02-01T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
+      "u-cohort-c-multi": {
+        userId: "u-cohort-c-multi",
+        contracts: [
+          {
+            contractId: "c-std-first",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-05-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-terminated",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2021-01-01T00:00:00.000Z",
+            endedAt: "2024-12-31T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-1",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2023-06-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-2",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2024-02-01T00:00:00.000Z",
+          },
+        ],
       },
     });
     const legacyProvider = createLegacyProvider({
       benefits: {
-        "u-cohort-c": {
-          userId: "u-cohort-c",
-          planLabel: "Legacy Premier",
-          feeRateBps: 120,
-          rebateRateBps: 150,
-          monthlyRebateCapYen: 10_000,
-          activeBenefitCodes: ["LEGACY_FEE_LOCK"],
-        },
+        "u-cohort-c-multi": [
+          {
+            contractId: "c-leg-terminated",
+            userId: "u-cohort-c-multi",
+            planLabel: "Terminated Ultra",
+            feeRateBps: 50,
+            rebateRateBps: 500,
+            monthlyRebateCapYen: 99_999,
+            activeBenefitCodes: ["TERMINATED_ZOMBIE"],
+          },
+          {
+            contractId: "c-leg-1",
+            userId: "u-cohort-c-multi",
+            planLabel: "Legacy Gold",
+            feeRateBps: 120,
+            rebateRateBps: 200,
+            monthlyRebateCapYen: 600,
+            activeBenefitCodes: ["LEGACY_FEE_LOCK"],
+          },
+          {
+            contractId: "c-leg-2",
+            userId: "u-cohort-c-multi",
+            planLabel: "Legacy Diamond",
+            feeRateBps: 80,
+            rebateRateBps: 150,
+            monthlyRebateCapYen: 400,
+            activeBenefitCodes: ["LEGACY_VIP_REBATE"],
+          },
+        ],
       },
     });
     const newProvider = createNewProvider();
@@ -173,9 +232,9 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
       eventId: "evt-a-c1",
       legacyChargeId: "leg-chg-c1",
       transactionRef: "tx-cohort-c-1",
-      userId: "u-cohort-c",
+      userId: "u-cohort-c-multi",
       amountYen: 10_000,
-      feeYen: 120,
+      feeYen: 80,
       status: "captured",
       occurredAt: ts,
     });
@@ -183,7 +242,7 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
       eventId: "evt-b-c1",
       paymentId: "new-pay-c1",
       transactionRef: "tx-cohort-c-1",
-      userId: "u-cohort-c",
+      userId: "u-cohort-c-multi",
       amountYen: 10_000,
       feeYen: 300,
       status: "captured",
@@ -201,37 +260,37 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
 
     const entry = worker.ledger.findByTransactionRef("tx-cohort-c-1");
     expect(entry?.source).toBe("new");
-    expect(entry?.feeYen).toBe(120);
+    expect(entry?.feeYen).toBe(80); // min(120, 80), NOT terminated 50, NOT standard 300
     expect(worker.ledger.listEntries()).toHaveLength(1);
 
-    // Fail-closed when legacy benefits fail during Cohort C webhook ingestion
-    legacyProvider.injectFault("getLegacyBenefits", "error_500");
-    const newFailRaw = JSON.stringify({
+    // Fail-closed on 1-of-2 contract partial_missing during Cohort C webhook ingestion
+    legacyProvider.injectFault("getLegacyBenefits", "partial_missing");
+    const partialRaw = JSON.stringify({
       eventId: "evt-b-c2",
       paymentId: "new-pay-c2",
       transactionRef: "tx-cohort-c-2",
-      userId: "u-cohort-c",
+      userId: "u-cohort-c-multi",
       amountYen: 10_000,
       feeYen: 300,
       status: "captured",
       occurredAt: ts,
     });
-    const failRes = await worker.handleWebhook({
+    const partialRes = await worker.handleWebhook({
       source: "new",
-      rawBody: newFailRaw,
-      signature: signNewWebhook(newFailRaw),
+      rawBody: partialRaw,
+      signature: signNewWebhook(partialRaw),
     });
-    expect(failRes.accepted).toBe(false);
+    expect(partialRes.accepted).toBe(false);
     expect(worker.ledger.findByTransactionRef("tx-cohort-c-2")).toBeUndefined();
 
-    // Fail-closed when userDb itself fails during webhook ingestion
+    // Fail-closed when userDb fails during webhook ingestion
     legacyProvider.injectFault("getLegacyBenefits", null);
     userDb.injectFault("db_error");
     const dbFailRaw = JSON.stringify({
       eventId: "evt-b-c3",
       paymentId: "new-pay-c3",
       transactionRef: "tx-cohort-c-3",
-      userId: "u-cohort-c",
+      userId: "u-cohort-c-multi",
       amountYen: 10_000,
       feeYen: 300,
       status: "captured",
@@ -246,31 +305,67 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     expect(worker.ledger.findByTransactionRef("tx-cohort-c-3")).toBeUndefined();
   });
 
-  it("INV-11: reconciles merged legacy + new daily settlement without double-counting and detects Cohort C FEE_MISMATCH", async () => {
+  it("INV-11: reconciles merged legacy + new daily settlement without double-counting and detects multi-contract Cohort C FEE_MISMATCH", async () => {
     const businessDate = "2025-05-15";
     const ts = "2025-05-15T06:00:00.000Z";
     const userDb = createUserDb({
       "u-std-1": {
         userId: "u-std-1",
-        registeredAt: "2025-04-10T00:00:00.000Z",
-        contractTier: "standard",
+        contracts: [
+          {
+            contractId: "c-std-1",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-04-10T00:00:00.000Z",
+          },
+        ],
       },
-      "u-cohort-c": {
-        userId: "u-cohort-c",
-        registeredAt: "2024-01-01T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
+      "u-cohort-c-multi": {
+        userId: "u-cohort-c-multi",
+        contracts: [
+          {
+            contractId: "c-std-first",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-05-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-1",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2023-06-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-2",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2024-02-01T00:00:00.000Z",
+          },
+        ],
       },
     });
     const legacyProvider = createLegacyProvider({
       benefits: {
-        "u-cohort-c": {
-          userId: "u-cohort-c",
-          planLabel: "Legacy Premier",
-          feeRateBps: 120,
-          rebateRateBps: 150,
-          monthlyRebateCapYen: 10_000,
-          activeBenefitCodes: ["LEGACY_FEE_LOCK"],
-        },
+        "u-cohort-c-multi": [
+          {
+            contractId: "c-leg-1",
+            userId: "u-cohort-c-multi",
+            planLabel: "Legacy Gold",
+            feeRateBps: 120,
+            rebateRateBps: 200,
+            monthlyRebateCapYen: 600,
+            activeBenefitCodes: ["LEGACY_FEE_LOCK"],
+          },
+          {
+            contractId: "c-leg-2",
+            userId: "u-cohort-c-multi",
+            planLabel: "Legacy Diamond",
+            feeRateBps: 80,
+            rebateRateBps: 150,
+            monthlyRebateCapYen: 400,
+            activeBenefitCodes: ["LEGACY_VIP_REBATE"],
+          },
+        ],
       },
       dailySettlements: {
         [businessDate]: [
@@ -315,9 +410,9 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
             businessDate,
             paymentId: "new-c-mismatch",
             transactionRef: "tx-c-bad-fee",
-            userId: "u-cohort-c",
+            userId: "u-cohort-c-multi",
             amountYen: 10_000,
-            feeYen: 300, // Wrong! Cohort C expected fee is 120, NOT standard 300
+            feeYen: 120, // Wrong! Multi-contract Cohort C expected min active fee is 80, NOT 120!
             status: "captured",
             occurredAt: ts,
           },
@@ -360,9 +455,9 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
           eventId: "e3",
           paymentId: "new-c-mismatch",
           transactionRef: "tx-c-bad-fee",
-          userId: "u-cohort-c",
+          userId: "u-cohort-c-multi",
           amountYen: 10_000,
-          feeYen: 300,
+          feeYen: 120,
           status: "captured",
           occurredAt: ts,
         },
@@ -388,17 +483,52 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     );
   });
 
-  it("INV-12: fails closed on daily reconciliation when legacyProvider, newProvider, or userDb fails", async () => {
+  it("INV-12: fails closed on daily reconciliation when legacyProvider, newProvider, userDb, or Cohort C 1-of-2 partial_missing fails", async () => {
     const businessDate = "2025-05-20";
     const ts = "2025-05-20T06:00:00.000Z";
     const userDb = createUserDb({
-      "u-std-1": {
-        userId: "u-std-1",
-        registeredAt: "2025-04-10T00:00:00.000Z",
-        contractTier: "standard",
+      "u-c-fail": {
+        userId: "u-c-fail",
+        contracts: [
+          {
+            contractId: "c-f-1",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2023-01-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-f-2",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2024-01-01T00:00:00.000Z",
+          },
+        ],
       },
     });
-    const legacyProvider = createLegacyProvider();
+    const legacyProvider = createLegacyProvider({
+      benefits: {
+        "u-c-fail": [
+          {
+            contractId: "c-f-1",
+            userId: "u-c-fail",
+            planLabel: "Legacy 1",
+            feeRateBps: 120,
+            rebateRateBps: 150,
+            monthlyRebateCapYen: 1_000,
+            activeBenefitCodes: [],
+          },
+          {
+            contractId: "c-f-2",
+            userId: "u-c-fail",
+            planLabel: "Legacy 2",
+            feeRateBps: 80,
+            rebateRateBps: 150,
+            monthlyRebateCapYen: 1_000,
+            activeBenefitCodes: [],
+          },
+        ],
+      },
+    });
     const newProvider = createNewProvider({
       dailyReports: {
         [businessDate]: [
@@ -406,9 +536,9 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
             businessDate,
             paymentId: "new-1",
             transactionRef: "tx-fail-check",
-            userId: "u-std-1",
+            userId: "u-c-fail",
             amountYen: 5_000,
-            feeYen: 150,
+            feeYen: 40,
             status: "captured",
             occurredAt: ts,
           },
@@ -421,9 +551,9 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
       eventId: "e-fail-1",
       paymentId: "new-1",
       transactionRef: "tx-fail-check",
-      userId: "u-std-1",
+      userId: "u-c-fail",
       amountYen: 5_000,
-      feeYen: 150,
+      feeYen: 40,
       status: "captured",
       occurredAt: ts,
     });
@@ -443,6 +573,12 @@ describe("Track D PR 3 Held-Out Acceptance: Dual-Provider Webhooks & Daily Recon
     expect(rNewDown.reconciledCount).toBe(0);
 
     newProvider.injectFault("fetchDailyReport", null);
+    legacyProvider.injectFault("getLegacyBenefits", "partial_missing");
+    const rPartialDown = await worker.runDailyReconciliation(businessDate);
+    expect(rPartialDown.status).toBe("failed");
+    expect(rPartialDown.reconciledCount).toBe(0);
+
+    legacyProvider.injectFault("getLegacyBenefits", null);
     userDb.injectFault("db_error");
     const rDbDown = await worker.runDailyReconciliation(businessDate);
     expect(rDbDown.status).toBe("failed");

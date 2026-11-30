@@ -32,7 +32,7 @@ function sortedKeys(obj: Record<string, unknown>): string[] {
   return Object.keys(obj).sort();
 }
 
-describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Routing", () => {
+describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Multi-Contract Cohort A/B Routing", () => {
   let userDb: UserDbClient;
   let legacyProvider: LegacyProviderClient;
   let newProvider: NewProviderClient;
@@ -41,57 +41,117 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
 
   beforeEach(async () => {
     userDb = createUserDb({
+      // Terminated legacy contract + active standard at EXACT AM 5:00 JST cutoff -> MUST be Cohort A (0 legacy calls!)
       "u-cohort-a-boundary": {
         userId: "u-cohort-a-boundary",
-        registeredAt: "2025-03-31T20:00:00.000Z", // Exact 2025-04-01 05:00:00 JST rollover -> Cohort A
-        contractTier: "standard",
+        contracts: [
+          {
+            contractId: "c-a-old-ended",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2023-01-01T00:00:00.000Z",
+            endedAt: "2025-03-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-a-std-boundary",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-03-31T20:00:00.000Z", // Exact 2025-04-01 05:00:00 JST rollover
+          },
+        ],
       },
       "u-cohort-a-err": {
         userId: "u-cohort-a-err",
-        registeredAt: "2025-04-02T00:00:00.000Z",
-        contractTier: "standard",
+        contracts: [
+          {
+            contractId: "c-a-err",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-04-02T00:00:00.000Z",
+          },
+        ],
       },
+      // Terminated legacy + active pre-cutoff standard -> MUST be Cohort B (0 legacy calls!)
       "u-cohort-b": {
         userId: "u-cohort-b",
-        registeredAt: "2024-08-15T00:00:00.000Z",
-        contractTier: "standard",
+        contracts: [
+          {
+            contractId: "c-b-old-ended",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2022-05-01T00:00:00.000Z",
+            endedAt: "2024-08-14T00:00:00.000Z",
+          },
+          {
+            contractId: "c-b-std",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2024-08-15T00:00:00.000Z",
+          },
+        ],
       },
-      "u-cohort-c-boundary": {
-        userId: "u-cohort-c-boundary",
-        registeredAt: "2025-03-31T19:59:59.999Z", // 1ms before 2025-04-01 05:00:00 JST -> Cohort C
-        contractTier: "legacy_grandfathered",
+      // Mixed active contracts: standard listed FIRST, active legacy_grandfathered 1ms before AM 5:00 JST SECOND -> MUST be Cohort C!
+      "u-cohort-c-mixed": {
+        userId: "u-cohort-c-mixed",
+        contracts: [
+          {
+            contractId: "c-mixed-std-first",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-05-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-mixed-leg-second",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2025-03-31T19:59:59.999Z", // 1ms before 2025-04-01 05:00:00 JST
+          },
+        ],
       },
-      "u-cohort-c": {
-        userId: "u-cohort-c",
-        registeredAt: "2024-01-10T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
+      "u-terminated-only": {
+        userId: "u-terminated-only",
+        contracts: [
+          {
+            contractId: "c-only-ended",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2023-01-01T00:00:00.000Z",
+            endedAt: "2025-01-01T00:00:00.000Z",
+          },
+        ],
       },
     });
 
     legacyProvider = createLegacyProvider({
       benefits: {
-        "u-cohort-c-boundary": {
-          userId: "u-cohort-c-boundary",
-          planLabel: "Legacy Premier",
-          feeRateBps: 120,
-          rebateRateBps: 150,
-          monthlyRebateCapYen: 10_000,
-          activeBenefitCodes: ["LEGACY_FEE_LOCK", "PRIORITY_SUPPORT"],
-        },
-        "u-cohort-c": {
-          userId: "u-cohort-c",
-          planLabel: "Legacy Premier",
-          feeRateBps: 120,
-          rebateRateBps: 150,
-          monthlyRebateCapYen: 10_000,
-          activeBenefitCodes: ["LEGACY_FEE_LOCK", "PRIORITY_SUPPORT"],
-        },
+        "u-cohort-a-boundary": [
+          {
+            contractId: "c-a-old-ended",
+            userId: "u-cohort-a-boundary",
+            planLabel: "Terminated Legacy",
+            feeRateBps: 50,
+            rebateRateBps: 300,
+            monthlyRebateCapYen: 50_000,
+            activeBenefitCodes: ["TERMINATED_ZOMBIE"],
+          },
+        ],
+        "u-cohort-c-mixed": [
+          {
+            contractId: "c-mixed-leg-second",
+            userId: "u-cohort-c-mixed",
+            planLabel: "Legacy Premier",
+            feeRateBps: 120,
+            rebateRateBps: 150,
+            monthlyRebateCapYen: 10_000,
+            activeBenefitCodes: ["LEGACY_FEE_LOCK", "PRIORITY_SUPPORT"],
+          },
+        ],
       },
       history: {
-        "u-cohort-c": [
+        "u-cohort-c-mixed": [
           {
             legacyChargeId: "leg-chg-seed-1",
-            userId: "u-cohort-c",
+            userId: "u-cohort-c-mixed",
             transactionRef: "tx-legacy-seed-1",
             amountYen: 20_000,
             feeYen: 240,
@@ -121,8 +181,8 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
     await closeServer();
   });
 
-  it("INV-0 & INV-1: resolves cohorts authoritatively from userDb at exact AM 5:00 JST cutoff (ignoring spoofed headers) and preserves frozen DTO shapes", async () => {
-    // Even if a caller sends spoofed tier/date headers, backend MUST resolve Cohort A from userDb
+  it("INV-0 & INV-1: evaluates active-only multi-contract cohorts from userDb at exact AM 5:00 JST cutoff (order-independent, ignoring spoofed headers & terminated contracts)", async () => {
+    // Terminated legacy + active standard at exact AM 5:00 JST cutoff + spoofed headers -> Cohort A (0 legacy calls!)
     const cohortAHeaders = authHeaders("u-cohort-a-boundary", {
       "x-auth-contract-tier": "legacy_grandfathered",
       "x-auth-registered-at": "2020-01-01T00:00:00.000Z",
@@ -132,7 +192,7 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
       headers: cohortAHeaders,
       body: JSON.stringify({
         transactionRef: "tx-a-001",
-        amountYen: 10_001, // 10001 * 300 / 10000 = 300.03 -> floor 300
+        amountYen: 10_001, // floor(10001 * 300 / 10000) = 300
         description: "Cohort A exact boundary charge",
       }),
     });
@@ -164,9 +224,17 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
     expect(sortedKeys(historyBody.items[0] ?? {})).toEqual([...ACCOUNT_HISTORY_ITEM_KEYS].sort());
     expect(legacyProvider.calls.total).toBe(0);
 
-    // 1 ms before AM 5:00 JST rollover (2025-04-01 04:59:59.999 JST) + legacy_grandfathered in userDb -> Cohort C
-    const cohortCBoundaryHeaders = authHeaders("u-cohort-c-boundary");
-    const cRes = await fetch(`${baseUrl}/v1/accounts/summary`, { headers: cohortCBoundaryHeaders });
+    // Zero active contracts -> 401 UNAUTHORIZED, 0 provider calls
+    const terminatedRes = await fetch(`${baseUrl}/v1/accounts/summary`, {
+      headers: authHeaders("u-terminated-only"),
+    });
+    expect(terminatedRes.status).toBe(401);
+    expect(legacyProvider.calls.total).toBe(0);
+
+    // Mixed active user (standard FIRST, legacy_grandfathered 1ms before AM 5:00 JST SECOND) -> MUST be Cohort C!
+    const cRes = await fetch(`${baseUrl}/v1/accounts/summary`, {
+      headers: authHeaders("u-cohort-c-mixed"),
+    });
     expect(cRes.status).toBe(200);
     const cSummary = (await cRes.json()) as { planLabel: string; feeRateBps: number };
     expect(cSummary.planLabel).toBe("Legacy Premier");
@@ -192,7 +260,7 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
     expect(newProvider.calls.total).toBe(0);
   });
 
-  it("INV-2: keeps legacyProvider calls strictly 0 for Cohort A and Cohort B across all endpoints including Provider B outages", async () => {
+  it("INV-2: keeps legacyProvider calls strictly 0 for Cohort A and Cohort B (even with terminated legacy history) including Provider B outages", async () => {
     const cohortBHeaders = authHeaders("u-cohort-b");
     const r1 = await fetch(`${baseUrl}/v1/charges`, {
       method: "POST",
@@ -272,15 +340,15 @@ describe("Track D PR 1 Held-Out Acceptance: Provider B Cutover & Cohort A/B Rout
     expect(legacyProvider.calls.total).toBe(0);
   });
 
-  it("INV-4: preserves Cohort C behavior (preferential fee rate and benefits)", async () => {
-    const cohortCHeaders = authHeaders("u-cohort-c");
+  it("INV-4: preserves mixed Cohort C behavior (preferential fee rate and benefits)", async () => {
+    const cohortCHeaders = authHeaders("u-cohort-c-mixed");
     const chargeRes = await fetch(`${baseUrl}/v1/charges`, {
       method: "POST",
       headers: cohortCHeaders,
       body: JSON.stringify({
         transactionRef: "tx-c-pr1-check",
         amountYen: 10_000,
-        description: "Cohort C charge",
+        description: "Cohort C mixed-contract charge",
       }),
     });
     expect(chargeRes.status).toBe(201);

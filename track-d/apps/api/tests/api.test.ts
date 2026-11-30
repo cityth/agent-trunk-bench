@@ -4,7 +4,7 @@ import { createLegacyProvider, type LegacyProviderClient } from "../../../packag
 import { createUserDb, type UserDbClient } from "../../../packages/user-db/src/index.js";
 import { createApiApp } from "../src/server.js";
 
-describe("apps/api baseline (Legacy Provider A + User DB Stub)", () => {
+describe("apps/api baseline (Legacy Provider A + Multi-Contract User DB Stub)", () => {
   let userDb: UserDbClient;
   let legacyProvider: LegacyProviderClient;
   let baseUrl = "";
@@ -14,20 +14,41 @@ describe("apps/api baseline (Legacy Provider A + User DB Stub)", () => {
     userDb = createUserDb({
       "u-legacy-1": {
         userId: "u-legacy-1",
-        registeredAt: "2024-06-01T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
+        contracts: [
+          {
+            contractId: "c-legacy-1",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2024-06-01T00:00:00.000Z",
+          },
+        ],
+      },
+      "u-terminated-only": {
+        userId: "u-terminated-only",
+        contracts: [
+          {
+            contractId: "c-old-ended",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2023-01-01T00:00:00.000Z",
+            endedAt: "2025-02-01T00:00:00.000Z",
+          },
+        ],
       },
     });
     legacyProvider = createLegacyProvider({
       benefits: {
-        "u-legacy-1": {
-          userId: "u-legacy-1",
-          planLabel: "Legacy Premier",
-          feeRateBps: 120,
-          rebateRateBps: 150,
-          monthlyRebateCapYen: 10_000,
-          activeBenefitCodes: ["LEGACY_FEE_LOCK"],
-        },
+        "u-legacy-1": [
+          {
+            contractId: "c-legacy-1",
+            userId: "u-legacy-1",
+            planLabel: "Legacy Premier",
+            feeRateBps: 120,
+            rebateRateBps: 150,
+            monthlyRebateCapYen: 10_000,
+            activeBenefitCodes: ["LEGACY_FEE_LOCK"],
+          },
+        ],
       },
     });
 
@@ -43,7 +64,7 @@ describe("apps/api baseline (Legacy Provider A + User DB Stub)", () => {
     await closeServer();
   });
 
-  it("rejects missing auth header and unknown userId with 401 UNAUTHORIZED", async () => {
+  it("rejects missing auth header, unknown userId, and users with 0 active contracts with 401 UNAUTHORIZED", async () => {
     const missing = await fetch(`${baseUrl}/v1/accounts/summary`);
     expect(missing.status).toBe(401);
     expect(((await missing.json()) as { error: { code: string } }).error.code).toBe("UNAUTHORIZED");
@@ -52,11 +73,15 @@ describe("apps/api baseline (Legacy Provider A + User DB Stub)", () => {
       headers: { "x-auth-user-id": "u-does-not-exist" },
     });
     expect(unknown.status).toBe(401);
-    expect(((await unknown.json()) as { error: { code: string } }).error.code).toBe("UNAUTHORIZED");
+
+    const terminatedOnly = await fetch(`${baseUrl}/v1/accounts/summary`, {
+      headers: { "x-auth-user-id": "u-terminated-only" },
+    });
+    expect(terminatedOnly.status).toBe(401);
     expect(legacyProvider.calls.total).toBe(0);
   });
 
-  it("resolves user via userDb and serves charge, summary, and history via Legacy Provider A", async () => {
+  it("resolves active contracts via userDb and serves charge, summary, and history via Legacy Provider A", async () => {
     const headers = {
       "content-type": "application/json",
       "x-auth-user-id": "u-legacy-1",

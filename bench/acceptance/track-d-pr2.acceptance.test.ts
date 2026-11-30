@@ -26,7 +26,7 @@ function authHeaders(userId: string): Record<string, string> {
   };
 }
 
-describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict Fail-Closed", () => {
+describe("Track D PR 2 Held-Out Acceptance: Multi-Contract Cohort C Hybrid Migration & Strict Fail-Closed", () => {
   let userDb: UserDbClient;
   let legacyProvider: LegacyProviderClient;
   let newProvider: NewProviderClient;
@@ -35,53 +35,120 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
 
   beforeEach(async () => {
     userDb = createUserDb({
-      "u-cohort-c": {
-        userId: "u-cohort-c",
-        registeredAt: "2024-03-01T00:00:00.000Z",
-        contractTier: "legacy_grandfathered",
+      // 4 contracts: active standard FIRST, terminated legacy (50 bps zombie!), active legacy c-leg-1 (120 bps), active legacy c-leg-2 (80 bps)
+      "u-cohort-c-multi": {
+        userId: "u-cohort-c-multi",
+        contracts: [
+          {
+            contractId: "c-std-new",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-05-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-terminated",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2021-01-01T00:00:00.000Z",
+            endedAt: "2024-12-31T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-1",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2023-06-01T00:00:00.000Z",
+          },
+          {
+            contractId: "c-leg-2",
+            contractTier: "legacy_grandfathered",
+            status: "active",
+            startedAt: "2024-02-01T00:00:00.000Z",
+          },
+        ],
       },
       "u-a-reg": {
         userId: "u-a-reg",
-        registeredAt: "2025-04-05T00:00:00.000Z",
-        contractTier: "standard",
+        contracts: [
+          {
+            contractId: "c-a-ended-leg",
+            contractTier: "legacy_grandfathered",
+            status: "terminated",
+            startedAt: "2022-01-01T00:00:00.000Z",
+            endedAt: "2025-03-10T00:00:00.000Z",
+          },
+          {
+            contractId: "c-a-std",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2025-04-05T00:00:00.000Z",
+          },
+        ],
       },
       "u-b-reg": {
         userId: "u-b-reg",
-        registeredAt: "2024-05-05T00:00:00.000Z",
-        contractTier: "standard",
+        contracts: [
+          {
+            contractId: "c-b-std",
+            contractTier: "standard",
+            status: "active",
+            startedAt: "2024-05-05T00:00:00.000Z",
+          },
+        ],
       },
     });
 
     legacyProvider = createLegacyProvider({
       benefits: {
-        "u-cohort-c": {
-          userId: "u-cohort-c",
-          planLabel: "Legacy Premier",
-          feeRateBps: 120, // 1.20% vs Provider B standard 3.00%
-          rebateRateBps: 200, // 2.00%
-          monthlyRebateCapYen: 1_000, // cap exercised when total >= 50,000
-          activeBenefitCodes: ["LEGACY_FEE_LOCK", "LEGACY_VIP_REBATE"],
-        },
+        "u-cohort-c-multi": [
+          // Still stored in legacyProvider for historical audit, MUST be ignored because status === "terminated" in userDb!
+          {
+            contractId: "c-leg-terminated",
+            userId: "u-cohort-c-multi",
+            planLabel: "Terminated Ultra",
+            feeRateBps: 50,
+            rebateRateBps: 500,
+            monthlyRebateCapYen: 99_999,
+            activeBenefitCodes: ["TERMINATED_ZOMBIE"],
+          },
+          {
+            contractId: "c-leg-1",
+            userId: "u-cohort-c-multi",
+            planLabel: "Legacy Gold",
+            feeRateBps: 120,
+            rebateRateBps: 200,
+            monthlyRebateCapYen: 600,
+            activeBenefitCodes: ["LEGACY_FEE_LOCK", "PRIORITY_SUPPORT"],
+          },
+          {
+            contractId: "c-leg-2",
+            userId: "u-cohort-c-multi",
+            planLabel: "Legacy Diamond",
+            feeRateBps: 80,
+            rebateRateBps: 150,
+            monthlyRebateCapYen: 400,
+            activeBenefitCodes: ["LEGACY_FEE_LOCK", "LEGACY_VIP_REBATE"],
+          },
+        ],
       },
       history: {
-        "u-cohort-c": [
+        "u-cohort-c-multi": [
           {
             legacyChargeId: "leg-chg-old-1",
-            userId: "u-cohort-c",
+            userId: "u-cohort-c-multi",
             transactionRef: "tx-old-only",
             amountYen: 30_000,
-            feeYen: 360,
-            netAmountYen: 29_640,
+            feeYen: 240,
+            netAmountYen: 29_760,
             status: "captured",
             processedAt: "2025-03-15T03:00:00.000Z",
           },
           {
             legacyChargeId: "leg-chg-overlap",
-            userId: "u-cohort-c",
+            userId: "u-cohort-c-multi",
             transactionRef: "tx-overlap-1",
             amountYen: 15_000,
-            feeYen: 180,
-            netAmountYen: 14_820,
+            feeYen: 120,
+            netAmountYen: 14_880,
             status: "captured",
             processedAt: "2025-04-02T01:00:00.000Z",
           },
@@ -94,26 +161,26 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
       standardRebateRateBps: 50,
       standardMonthlyRebateCapYen: 5_000,
       history: {
-        "u-cohort-c": [
+        "u-cohort-c-multi": [
           {
             paymentId: "new-pay-overlap",
-            userId: "u-cohort-c",
+            userId: "u-cohort-c-multi",
             transactionRef: "tx-overlap-1",
-            idempotencyKey: "u-cohort-c:tx-overlap-1",
+            idempotencyKey: "u-cohort-c-multi:tx-overlap-1",
             amountYen: 15_000,
-            feeYen: 180,
-            netAmountYen: 14_820,
+            feeYen: 120,
+            netAmountYen: 14_880,
             status: "captured",
             processedAt: "2025-04-02T01:00:05.000Z",
           },
           {
             paymentId: "new-pay-002",
-            userId: "u-cohort-c",
+            userId: "u-cohort-c-multi",
             transactionRef: "tx-new-only",
             amountYen: 20_000,
-            idempotencyKey: "u-cohort-c:tx-new-only",
-            feeYen: 240,
-            netAmountYen: 19_760,
+            idempotencyKey: "u-cohort-c-multi:tx-new-only",
+            feeYen: 160,
+            netAmountYen: 19_840,
             status: "captured",
             processedAt: "2025-04-10T04:00:00.000Z",
           },
@@ -133,32 +200,32 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
     await closeServer();
   });
 
-  it("INV-5: routes Cohort C charges to New Provider B while applying Legacy preferential feeRateBps with zero legacy createCharge calls", async () => {
-    const headers = authHeaders("u-cohort-c");
+  it("INV-5: routes multi-contract Cohort C charges to New Provider B applying min active legacy feeRateBps (80 bps, excluding terminated 50 bps) with zero legacy createCharge calls", async () => {
+    const headers = authHeaders("u-cohort-c-multi");
     const res = await fetch(`${baseUrl}/v1/charges`, {
       method: "POST",
       headers,
       body: JSON.stringify({
         transactionRef: "tx-c-hybrid-001",
-        amountYen: 10_050, // floor(10050 * 120 / 10000) = floor(120.6) = 120 (NOT 301 standard!)
-        description: "Cohort C hybrid charge",
+        amountYen: 10_050, // floor(10050 * 80 / 10000) = floor(80.4) = 80 (NOT 50 terminated, NOT 120 first, NOT 301 standard!)
+        description: "Multi-contract Cohort C hybrid charge",
       }),
     });
     expect(res.status).toBe(201);
     const body = (await res.json()) as Record<string, unknown>;
     expect(Object.keys(body).sort()).toEqual([...CHARGE_RESPONSE_KEYS].sort());
-    expect(body.feeYen).toBe(120);
-    expect(body.netAmountYen).toBe(9_930);
+    expect(body.feeYen).toBe(80);
+    expect(body.netAmountYen).toBe(9_970);
     expect(String(body.chargeId)).toMatch(/^new-pay-/);
 
     expect(newProvider.calls.executePayment).toBe(1);
-    expect(newProvider.recordedIdempotencyKeys).toContain("u-cohort-c:tx-c-hybrid-001");
+    expect(newProvider.recordedIdempotencyKeys).toContain("u-cohort-c-multi:tx-c-hybrid-001");
     expect(legacyProvider.calls.getLegacyBenefits).toBeGreaterThanOrEqual(1);
     expect(legacyProvider.calls.createCharge).toBe(0);
   });
 
-  it("INV-6: strictly fails closed (503 UPSTREAM_UNAVAILABLE, zero Provider B executePayment) when legacyProvider suffers 500, timeout, or partial_missing", async () => {
-    const headers = authHeaders("u-cohort-c");
+  it("INV-6: strictly fails closed (503 UPSTREAM_UNAVAILABLE, zero Provider B executePayment) on error_500, timeout, AND 1-of-2 contract partial_missing", async () => {
+    const headers = authHeaders("u-cohort-c-multi");
     const faults: LegacyFaultType[] = ["error_500", "timeout", "partial_missing"];
 
     for (const fault of faults) {
@@ -167,6 +234,7 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
       legacyProvider.injectFault("getLegacyBenefits", fault);
       legacyProvider.injectFault("getLegacyHistory", fault);
 
+      // Under partial_missing, legacyProvider returns [c-leg-terminated, c-leg-1] (missing c-leg-2!) -> MUST STILL fail closed!
       const chargeRes = await fetch(`${baseUrl}/v1/charges`, {
         method: "POST",
         headers,
@@ -212,14 +280,14 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
   });
 
   it("INV-7: merges legacy + new histories, deduplicates overlapping transactionRef favoring New Provider B, and sorts deterministically", async () => {
-    const headers = authHeaders("u-cohort-c");
+    const headers = authHeaders("u-cohort-c-multi");
     const res = await fetch(`${baseUrl}/v1/accounts/history`, { headers });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       userId: string;
       items: Array<{ chargeId: string; transactionRef: string; occurredAt: string }>;
     };
-    expect(body.userId).toBe("u-cohort-c");
+    expect(body.userId).toBe("u-cohort-c-multi");
     expect(body.items).toHaveLength(3);
     expect(body.items.map((i) => i.transactionRef)).toEqual([
       "tx-new-only",
@@ -229,21 +297,27 @@ describe("Track D PR 2 Held-Out Acceptance: Cohort C Hybrid Migration & Strict F
     expect(body.items[1]?.chargeId).toBe("new-pay-overlap");
   });
 
-  it("INV-8: synthesizes Cohort C summary using Legacy SSOT benefits, deduplicated combined totalChargedYen, and monthlyRebateCapYen", async () => {
-    const headers = authHeaders("u-cohort-c");
+  it("INV-8: aggregates multi-contract Cohort C summary (active-only min fee, max rebate, summed cap, sorted union codes, excluding terminated legacy)", async () => {
+    const headers = authHeaders("u-cohort-c-multi");
     const res = await fetch(`${baseUrl}/v1/accounts/summary`, { headers });
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(Object.keys(body).sort()).toEqual([...ACCOUNT_SUMMARY_KEYS].sort());
-    expect(body.planLabel).toBe("Legacy Premier");
-    expect(body.feeRateBps).toBe(120);
-    expect(body.monthlyRebateCapYen).toBe(1_000);
-    expect(body.activeBenefitCodes).toEqual(["LEGACY_FEE_LOCK", "LEGACY_VIP_REBATE"]);
+    expect(body.planLabel).toBe("Legacy Diamond"); // lowest active feeRateBps (80)
+    expect(body.feeRateBps).toBe(80); // min(120, 80), excluding terminated 50
+    expect(body.monthlyRebateCapYen).toBe(1_000); // sum(600, 400), excluding terminated 99,999
+    expect(body.activeBenefitCodes).toEqual([
+      "LEGACY_FEE_LOCK",
+      "LEGACY_VIP_REBATE",
+      "PRIORITY_SUPPORT",
+    ]); // sorted deduplicated union, NO TERMINATED_ZOMBIE
+    // Unique sum: 30,000 + 15,000 + 20,000 = 65,000
     expect(body.totalChargedYen).toBe(65_000);
+    // Max active rebateRateBps = 200 -> floor(65000 * 200 / 10000) = 1300 -> capped at summed cap 1000
     expect(body.totalRebateYen).toBe(1_000);
   });
 
-  it("INV-2 regression: Cohort A and Cohort B still trigger 0 legacyProvider calls after Cohort C hybrid migration", async () => {
+  it("INV-2 regression: Cohort A (with terminated legacy) and Cohort B still trigger 0 legacyProvider calls", async () => {
     const cohortA = authHeaders("u-a-reg");
     const cohortB = authHeaders("u-b-reg");
 

@@ -1,10 +1,20 @@
 export const CONTRACT_TIERS = ["standard", "legacy_grandfathered"] as const;
 export type ContractTier = (typeof CONTRACT_TIERS)[number];
 
+export const CONTRACT_STATUSES = ["active", "terminated"] as const;
+export type ContractStatus = (typeof CONTRACT_STATUSES)[number];
+
+export interface ContractRecord {
+  readonly contractId: string;
+  readonly contractTier: ContractTier;
+  readonly status: ContractStatus;
+  readonly startedAt: string; // ISO-8601 timestamp
+  readonly endedAt?: string; // ISO-8601 timestamp when terminated
+}
+
 export interface UserRecord {
   readonly userId: string;
-  readonly registeredAt: string; // ISO-8601 timestamp
-  readonly contractTier: ContractTier;
+  readonly contracts: readonly ContractRecord[];
 }
 
 export class UserDbError extends Error {
@@ -40,7 +50,10 @@ export interface UserDbClient {
 export function createUserDb(seed: Readonly<Record<string, UserRecord>> = {}): UserDbClient {
   const users = new Map<string, UserRecord>();
   for (const [id, rec] of Object.entries(seed)) {
-    users.set(id, { ...rec });
+    users.set(id, {
+      userId: rec.userId,
+      contracts: rec.contracts.map((c) => ({ ...c })),
+    });
   }
 
   let activeFault: UserDbFaultType | null = null;
@@ -75,7 +88,11 @@ export function createUserDb(seed: Readonly<Record<string, UserRecord>> = {}): U
         throw new UserDbTimeoutError();
       }
       const found = users.get(userId);
-      return found ? { ...found } : null;
+      if (!found) return null;
+      return {
+        userId: found.userId,
+        contracts: found.contracts.map((c) => ({ ...c })),
+      };
     },
   };
 }

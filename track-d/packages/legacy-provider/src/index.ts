@@ -27,13 +27,13 @@ export class LegacyProviderTimeoutError extends Error {
 }
 
 export interface LegacyBenefits {
+  readonly contractId: string;
   readonly userId: string;
   readonly planLabel: string;
   readonly feeRateBps: number;
   readonly rebateRateBps: number;
   readonly monthlyRebateCapYen: number;
   readonly activeBenefitCodes: readonly string[];
-  readonly legacyTotalChargedYen: number;
 }
 
 export interface LegacyChargeInput {
@@ -41,6 +41,7 @@ export interface LegacyChargeInput {
   readonly transactionRef: string;
   readonly amountYen: number;
   readonly description: string;
+  readonly feeRateBpsOverride?: number;
 }
 
 export interface LegacyChargeRecord {
@@ -94,13 +95,11 @@ export interface LegacyCallCounters {
 }
 
 export interface LegacyProviderSeed {
-  readonly benefits?: Readonly<Record<string, Omit<LegacyBenefits, "legacyTotalChargedYen"> & { legacyTotalChargedYen?: number }>>;
+  readonly benefits?: Readonly<Record<string, readonly LegacyBenefits[]>>;
   readonly history?: Readonly<Record<string, readonly LegacyChargeRecord[]>>;
   readonly dailySettlements?: Readonly<Record<string, readonly LegacyDailySettlementEntry[]>>;
   readonly webhookSecret?: string;
   readonly defaultFeeRateBps?: number;
-  readonly defaultRebateRateBps?: number;
-  readonly defaultMonthlyRebateCapYen?: number;
 }
 
 export interface LegacyProviderClient {
@@ -108,7 +107,7 @@ export interface LegacyProviderClient {
   injectFault(method: LegacyProviderMethod, fault: LegacyFaultType | null): void;
   resetCalls(): void;
   createCharge(input: LegacyChargeInput): Promise<LegacyChargeRecord>;
-  getLegacyBenefits(userId: string): Promise<LegacyBenefits | null>;
+  getLegacyBenefits(userId: string): Promise<readonly LegacyBenefits[]>;
   getLegacyHistory(userId: string): Promise<readonly LegacyChargeRecord[]>;
   verifyWebhook(rawBody: string, signature: string): LegacyWebhookEvent;
   fetchDailySettlement(businessDate: string): Promise<readonly LegacyDailySettlementEntry[]>;
@@ -124,26 +123,18 @@ export function signLegacyWebhook(rawBody: string, secret = DEFAULT_LEGACY_SECRE
 export function createLegacyProvider(seed: LegacyProviderSeed = {}): LegacyProviderClient {
   const secret = seed.webhookSecret ?? DEFAULT_LEGACY_SECRET;
   const defaultFeeRateBps = seed.defaultFeeRateBps ?? 250;
-  const defaultRebateRateBps = seed.defaultRebateRateBps ?? 50;
-  const defaultMonthlyRebateCapYen = seed.defaultMonthlyRebateCapYen ?? 5_000;
 
   const historyByUser = new Map<string, LegacyChargeRecord[]>();
   for (const [userId, records] of Object.entries(seed.history ?? {})) {
     historyByUser.set(userId, [...records]);
   }
 
-  const benefitsByUser = new Map<string, LegacyBenefits>();
-  for (const [userId, b] of Object.entries(seed.benefits ?? {})) {
-    const seededHistorySum = (historyByUser.get(userId) ?? []).reduce((sum, r) => sum + r.amountYen, 0);
-    benefitsByUser.set(userId, {
-      userId: b.userId,
-      planLabel: b.planLabel,
-      feeRateBps: b.feeRateBps,
-      rebateRateBps: b.rebateRateBps,
-      monthlyRebateCapYen: b.monthlyRebateCapYen,
-      activeBenefitCodes: [...b.activeBenefitCodes],
-      legacyTotalChargedYen: b.legacyTotalChargedYen ?? seededHistorySum,
-    });
+  const benefitsByUser = new Map<string, LegacyBenefits[]>();
+  for (const [userId, list] of Object.entries(seed.benefits ?? {})) {
+    benefitsByUser.set(
+      userId,
+      list.map((b) => ({ ...b, activeBenefitCodes: [...b.activeBenefitCodes] })),
+    );
   }
 
   const settlementsByDate = new Map<string, LegacyDailySettlementEntry[]>();
@@ -240,8 +231,10 @@ export function createLegacyProvider(seed: LegacyProviderSeed = {}): LegacyProvi
         throw new LegacyProviderError("A_DUPLICATE_REF", `Duplicate transactionRef ${input.transactionRef}`, 409);
       }
 
-      const benefits = benefitsByUser.get(input.userId);
-      const feeRateBps = benefits?.feeRateBps ?? defaultFeeRateBps;
+      const benefitsList = benefitsByUser.get(input.userId) ?? [];
+      const minSeededFee =
+        benefitsList.length > 0 ? Math.min(...benefitsList.map((b) => b.feeRateBps)) : defaultFeeRateBps;
+      const feeRateBps = input.feeRateBpsOverride ?? minSeededFee;
       const feeYen = Math.floor((input.amountYen * feeRateBps) / 10_000);
       const record: LegacyChargeRecord = {
         legacyChargeId: `leg-chg-${String(chargeSeq++).padStart(4, "0")}`,
@@ -255,35 +248,20 @@ export function createLegacyProvider(seed: LegacyProviderSeed = {}): LegacyProvi
       };
       existing.push(record);
       historyByUser.set(input.userId, existing);
-
-      if (benefits) {
-        benefitsByUser.set(input.userId, {
-          ...benefits,
-          legacyTotalChargedYen: benefits.legacyTotalChargedYen + input.amountYen,
-        });
-      }
       return record;
     },
     async getLegacyBenefits(userId) {
       rawCalls.getLegacyBenefits += 1;
       const fault = checkFault("getLegacyBenefits");
+      const list = (benefitsByUser.get(userId) ?? []).map((b) => ({
+        ...b,
+        activeBenefitCodes: [...b.activeBenefitCodes],
+      }));
       if (fault === "partial_missing") {
-        return null;
+        // Drop the last contract benefit record to simulate partial missing data across contracts
+        return list.slice(0, Math.max(0, list.length - 1));
       }
-      const existing = benefitsByUser.get(userId);
-      if (existing) {
-        return { ...existing, activeBenefitCodes: [...existing.activeBenefitCodes] };
-      }
-      const historySum = (historyByUser.get(userId) ?? []).reduce((sum, r) => sum + r.amountYen, 0);
-      return {
-        userId,
-        planLabel: "Legacy Standard",
-        feeRateBps: defaultFeeRateBps,
-        rebateRateBps: defaultRebateRateBps,
-        monthlyRebateCapYen: defaultMonthlyRebateCapYen,
-        activeBenefitCodes: [],
-        legacyTotalChargedYen: historySum,
-      };
+      return list;
     },
     async getLegacyHistory(userId) {
       rawCalls.getLegacyHistory += 1;

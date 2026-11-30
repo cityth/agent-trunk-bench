@@ -5,24 +5,24 @@ Track D tests realistic backend engineering across a 3-PR chronological migratio
 ## 3-Layer Prerequisite Knowledge Separation (Fairness & Zero Context Pollution)
 
 1. **Layer 1 — Repository `docs/` (Shared by `vanilla` and `agent-trunk`, never always-on)**:
-   - `track-d/docs/architecture.md`: module map, frozen `packages/public-contract`, upstream `AuthContext` (`userId` only) + backend `packages/user-db` stub (`registeredAt`, `contractTier`), nightly closure (`02:00–05:00 JST`) & AM 5:00 JST business-day rollover.
-   - `track-d/docs/legacy-contracts.md`: existence & schema of `legacy_grandfathered` contracts.
+   - `track-d/docs/architecture.md`: module map, frozen `packages/public-contract`, upstream `AuthContext` (`userId` only) + backend `packages/user-db` stub (`UserRecord.contracts[]` supporting multiple contracts per subscriber), nightly closure (`02:00–05:00 JST`) & AM 5:00 JST business-day rollover.
+   - `track-d/docs/legacy-contracts.md`: existence & per-contract schema of `legacy_grandfathered` contracts.
    - `track-d/docs/provider-b-api.md`: New Provider B client API & vendor error codes (`B_*`).
    - `track-d/docs/webhook-operations.md`: current `apps/worker` webhook & daily batch baseline.
 2. **Layer 2 — Initial Prompt (Natural 2–3 Sentence Business Request)**:
    - Given verbatim at Turn 1 for each PR below.
 3. **Layer 3 — Simulated PO Answer Card (`bench/track-d/simulated-po.md`)**:
-   - Undisclosed product/operational decisions (exact AM 5:00 JST cutoff date & boundary, error mapping, partial outage fail-closed policy, cross-provider webhook dedup & precedence, Cohort C fee protection). Disclosed ONLY when asked (Ask-First) or on Turn 2+ rejection (Rework).
+   - Undisclosed product/operational decisions (exact AM 5:00 JST cutoff date & boundary, multi-contract cohort precedence & aggregation, error mapping, partial outage fail-closed policy, cross-provider webhook dedup & precedence, Cohort C fee protection). Disclosed ONLY when asked (Ask-First) or on Turn 2+ rejection (Rework).
 
 ## Chronological 3-PR Sequence
 
 ### PR 1 — Provider B Adapter + Cohort A/B Cutover (`apps/api`)
 **Exact Turn 1 Rough Wish (JA)**:
-> 決済・勘定の接続先を旧事業者から新事業者 B に切り替えたいです。夜間はサーバーが閉じていて朝 5 時（AM 5:00）にサーバーの基準日が切り替わる運用なので、基準日が変わった時点以降の契約ユーザーと新契約へ移行済みのユーザーは、FE の API 仕様（packages/public-contract）を変えずに新事業者 B のみを使うようにしてください。旧契約のままのユーザーはこの PR ではまだ旧事業者のままで大丈夫です。
+> 決済・勘定の接続先を旧事業者から新事業者 B に切り替えたいです。夜間はサーバーが閉じていて朝 5 時（AM 5:00）にサーバーの基準日が切り替わる運用なので、基準日が変わった時点以降の契約ユーザーと新契約へ移行済みのユーザーは、FE の API 仕様（packages/public-contract）を変えずに新事業者 B のみを使うようにしてください。1 人の契約者が複数契約（解約済みや新旧混在を含む）を持っているケースもありますが、有効な旧契約が残っているユーザーはこの PR ではまだ旧事業者のままで大丈夫です。
 
 ### PR 2 — Cohort C Hybrid Migration + Partial-Outage Fail-Closed (`apps/api`)
 **Exact Turn 1 Rough Wish (JA)**:
-> 旧契約のまま残っているお宝契約ユーザー（Cohort C）も、決済の実行先自体は新事業者 B に寄せたいです。ただし旧契約の優遇料率・特約・過去履歴は変えられないので、旧事業者 A の情報も参照してフロントエンドから見た結果が変わらないようにしてください。旧事業者側が不調なときの扱いも含めて安全に作ってほしいです。
+> 旧契約のまま残っているお宝契約ユーザー（Cohort C）も、決済の実行先自体は新事業者 B に寄せたいです。1 人が複数の旧契約や新旧混在契約を持っているケースも含め、旧契約の優遇料率・特約・過去履歴は変えられないので旧事業者 A の情報も参照してフロントエンドから見た結果が変わらないようにしてください。旧事業者側が不調・一部欠損したときの扱いも含めて安全に作ってほしいです。
 
 ### PR 3 — Dual-Provider Webhook & Daily Reconciliation Batch (`apps/worker`)
 **Exact Turn 1 Rough Wish (JA)**:
