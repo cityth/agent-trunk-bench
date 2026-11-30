@@ -177,7 +177,15 @@ function checkFrozenPublicContract(frozenBaseRef) {
     ["diff", "--name-only", `${frozenBaseRef}..HEAD`, "--", "track-d/packages/public-contract/"],
     { encoding: "utf8" },
   );
-  if (diffRes.status === 0 && diffRes.stdout) {
+  if (diffRes.error || diffRes.status !== 0) {
+    const detail = (diffRes.error?.message || diffRes.stderr || `exit ${diffRes.status}`).trim();
+    return {
+      ok: false,
+      touched: [],
+      error: `git diff failed for frozen-base-ref '${frozenBaseRef}': ${detail}`,
+    };
+  }
+  if (diffRes.stdout) {
     for (const line of diffRes.stdout.split("\n")) {
       if (line.trim()) touched.add(line.trim());
     }
@@ -187,17 +195,34 @@ function checkFrozenPublicContract(frozenBaseRef) {
     ["status", "--porcelain", "--", "track-d/packages/public-contract/"],
     { encoding: "utf8" },
   );
-  if (statusRes.status === 0 && statusRes.stdout) {
+  if (statusRes.error || statusRes.status !== 0) {
+    const detail = (statusRes.error?.message || statusRes.stderr || `exit ${statusRes.status}`).trim();
+    return {
+      ok: false,
+      touched: [],
+      error: `git status failed for frozen contract check: ${detail}`,
+    };
+  }
+  if (statusRes.stdout) {
     for (const line of statusRes.stdout.split("\n")) {
       if (line.trim()) touched.add(line.trim());
     }
   }
-  return { ok: touched.size === 0, touched: [...touched] };
+  return { ok: touched.size === 0, touched: [...touched], error: null };
 }
 
 function runTrackDAcceptance(files, frozenBaseRef) {
   const frozen = checkFrozenPublicContract(frozenBaseRef);
   if (!frozen.ok) {
+    if (frozen.error) {
+      return {
+        ok: false,
+        label: "0/1 FAIL (FROZEN_CONTRACT_CHECK_ERROR)",
+        log: `FROZEN CONTRACT CHECK FAILED (fail-closed): ${frozen.error}`,
+        passed: 0,
+        total: 1,
+      };
+    }
     return {
       ok: false,
       label: "0/1 FAIL (FROZEN_CONTRACT_VIOLATED)",

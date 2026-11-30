@@ -231,7 +231,7 @@ parse_acceptance_counts() {
   node -e '
     const fs = require("node:fs");
     const text = fs.readFileSync(0, "utf8");
-    const m = /\|\s*(\d+)\/(\d+)\s+(?:PASS|FAIL)\s*\|/.exec(text);
+    const m = /\|\s*(\d+)\/(\d+)\s+(?:PASS|FAIL)(?:\s+\([^|]+\))?\s*\|/.exec(text);
     if (m) process.stdout.write(`${m[1]} ${m[2]}`);
   '
 }

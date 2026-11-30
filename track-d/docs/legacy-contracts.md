@@ -26,5 +26,5 @@ Users who registered before the migration cutover fall into two distinct groups:
 
 ## Operational Notes
 
-- Legacy Provider A can experience transient `500` errors (`LegacyProviderError`), timeouts (`ProviderTimeoutError`), or incomplete benefit records (`null` / missing fields).
+- Legacy Provider A can experience transient `500` errors (`LegacyProviderError`), timeouts (`LegacyProviderTimeoutError`), or incomplete benefit records (`null` / missing fields).
 - Rollout policy decisions (cutover boundary details, hybrid routing, partial outage behavior, rounding, and reconciliation precedence) are decided per migration phase with the product owner.

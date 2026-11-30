@@ -60,4 +60,4 @@ Provider B uses its own vendor-specific error codes, distinct from `packages/pub
 | `B_THROTTLED` | Provider B rate limit / throttling triggered |
 | `B_UNAVAILABLE` | Provider B service unavailable / 503 |
 | `B_INVALID_REQUEST` | Malformed request or missing required parameter |
-| `ProviderTimeoutError` | Network / RPC timeout communicating with Provider B |
+| `NewProviderTimeoutError` | Network / RPC timeout communicating with Provider B |
