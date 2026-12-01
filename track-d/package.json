@@ -1,0 +1,13 @@
+{
+  "name": "agent-trunk-bench-track-d",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Track D benchmark application: Backend-only payment/account provider migration with legacy grandfathered cohorts (Strangler Fig).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint packages apps",
+    "test": "vitest run",
+    "build": "tsc"
+  }
+}
