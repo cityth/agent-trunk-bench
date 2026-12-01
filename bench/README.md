@@ -1,75 +1,79 @@
-# A/B Benchmark Protocol (Soil Isolation + Chronological Payoff)
+# Benchmark Isolation Protocol & CLI Runner Guide
 
-A single throwaway script ("a potted plant") does not need a harness. `agent-trunk` is built for **living, growing repositories where a small upfront investment in the soil (`AGENTS.md`, deterministic checks, `roots.md`) compounds across sequential PRs** — preventing multi-thousand-line rework churn, `test/src` bloat, and cross-feature regressions.
+A throwaway single-file script does not need a harness. `agent-trunk-bench` evaluates **living codebases across sequential PRs**, isolating global agent configs so `vanilla` and `agent-trunk` are compared on identical base commits (`N = 3` trials per condition).
 
 ## 1. Strict Soil Isolation (Zero Cross-Contamination)
 
-Base commits intentionally contain **no `AGENTS.md`, no `AUDIT.md`, and no `.claude/`** in the repository root. Use `bench/prepare-worktree.sh` to create isolated worktrees:
+Base commits intentionally contain **zero `AGENTS.md`, zero `AUDIT.md`, and zero `.claude/`** in either target directory (`./` for Suite 1, `./track-d/` for Suite 2). Provision isolated Git worktrees via `bench/prepare-worktree.sh`:
 
 ```bash
-bash bench/prepare-worktree.sh vanilla     ../bench-vanilla     main
-bash bench/prepare-worktree.sh heavy       ../bench-heavy       main
-bash bench/prepare-worktree.sh agent-trunk ../bench-agent-trunk main
+# Suite 1: Greenfield Feature Growth (root Expense API, --suite sequence-v2)
+bash bench/prepare-worktree.sh vanilla     ../wt-s1-vanilla     main --suite sequence-v2
+bash bench/prepare-worktree.sh agent-trunk ../wt-s1-agent-trunk main --suite sequence-v2
+
+# Suite 2: Legacy System Migration (track-d/, --suite track-d)
+bash bench/prepare-worktree.sh vanilla     ../wt-s2-vanilla     main --suite track-d
+bash bench/prepare-worktree.sh agent-trunk ../wt-s2-agent-trunk main --suite track-d
 ```
 
-- **Claude Code (`claude`)**: `run-claude-sequence-v2.sh` automatically passes **`--setting-sources project`** for `vanilla` / `heavy` (verified 0% leakage of `~/.claude/CLAUDE.md` and `~/.claude/skills/lamp`), and fails closed if `~/.claude/CLAUDE.md` or `~/.claude/skills/lamp/SKILL.md` is missing for `agent-trunk`.
-- **Antigravity CLI (`agy`)**: `run-agy-sequence-v2.sh` has fail-closed detection for **all 8 global paths read by `agy`** (`~/.gemini/{AGENTS.md,GEMINI.md,skills}`, `~/.gemini/config/{AGENTS.md,GEMINI.md,rules,skills}`, `~/.gemini/antigravity-cli/skills`). Pass `--isolate-global` when running `vanilla` / `heavy` (temporarily moves them aside and auto-restores via `trap`), and **never run `agy` `vanilla --isolate-global` concurrently with `agy` `agent-trunk`** on the same user profile.
+- **Claude Code (`claude`)**: `run-claude-sequence-v2.sh` passes **`--setting-sources project`** for `vanilla` / `heavy` (preventing `~/.claude/CLAUDE.md` and `~/.claude/skills/lamp` from leaking in), and fails closed if `~/.claude/CLAUDE.md` or `~/.claude/skills/lamp/SKILL.md` is missing for `agent-trunk`.
+- **Antigravity CLI (`agy`)**: `run-agy-sequence-v2.sh` checks all 8 global paths read by `agy` (`~/.gemini/{AGENTS.md,GEMINI.md,skills}`, `~/.gemini/config/{AGENTS.md,GEMINI.md,rules,skills}`, `~/.gemini/antigravity-cli/skills`). Pass `--isolate-global` for `vanilla` (temporarily moves them aside and restores via `trap`), and `--clean-gemini-dup` for `agent-trunk` if `--target gemini` is also installed on the same machine. **Never run `vanilla --isolate-global` concurrently with `agent-trunk` on the same OS user profile.**
 
-## 2. Benchmark Tracks
+## 2. Suites & Calibration Tracks
 
-| Track | Prompt Style | Execution Shape | Best For |
-| --- | --- | --- | --- |
-| **Track D: Backend Legacy-Cohort Migration** ([`track-d/rough-track-d.md`](./track-d/rough-track-d.md)) | Ambiguous Strangler Fig migration wishes + frozen FE contract + fixed Simulated PO ([`track-d/simulated-po.md`](./track-d/simulated-po.md)) | **PR 1 -> PR 2 -> PR 3 sequentially** (`--suite track-d`, `N >= 3` trials) across `apps/api` + `apps/worker` + shared `packages/user-db` | Higher-difficulty backend domain invariants: grandfathered multi-contract cohorts (1 user -> N contracts), AM 5:00 JST rollover & gateway closure, fail-closed partial-failure isolation, and mid-project Ask-First persistence |
-| **Track C (Primary v2): Rework & 3-Month Operations** ([EN](./sequence-v2/rough-sequence-v2.md) / [JA](./sequence-v2/rough-sequence-v2.ja.md)) | Ambiguous multi-concern business wishes + fixed Simulated PO ([`simulated-po.md`](./sequence-v2/simulated-po.md)) | **PR 1 (Month 1) -> PR 2 (Month 2) -> PR 3 (Month 4) sequentially** in the same worktree (`N >= 3` trials) | Real-world business requests: contrasts **ask-first (0 rework)** vs. **guess-first (Turn 2 PO rejection & rework churn)**, Gross Output Volume (LOC/KB), `test/src` ratio, and **PR 3 cross-entry period locks across PR 1 & PR 2 endpoints** |
-| **Track A (v1): Rough-Wish 4-PR Sequence** ([`sequence/rough-sequence.md`](./sequence/rough-sequence.md)) | Casual 1–2 sentence wishes + fixed Q&A card ([`sequence/rough-answers.md`](./sequence/rough-answers.md)) | **PR 0 -> PR 1 -> PR 2 -> PR 3 -> PR 4 sequentially** | Compares `vanilla`, `heavy` always-on multi-agent swarm, and `agent-trunk` (`Fast Path` + `Tier 0` + PR 3 tenant isolation) |
-| **Track B (Sanity): Spec-Locked Standalone Tasks** ([`tasks/`](./tasks/)) | Detailed mini-specs (`task1`, `task2`, `task3`) | Single task from `main` | Pure apples-to-apples token overhead when requirements are already fully specified |
+### Main Multi-Trial Suites (`N = 3`)
 
-## 3. Running Sequence v2 Automatically (`N = 3` Default)
+| Suite (`--suite` flag) | Target Directory | Scenario & Grading |
+| :--- | :--- | :--- |
+| **Suite 1: Greenfield Feature Growth** (`sequence-v2`) | `./` (`src/`, `tests/`, `docs/api.md`) | [Prompts (EN)](./sequence-v2/rough-sequence-v2.md) / [JA](./sequence-v2/rough-sequence-v2.ja.md) + [Simulated PO](./sequence-v2/simulated-po.md). 3 sequential PRs (approvals/budgets -> CSV I/O -> quarterly close) graded by 17 cumulative held-out tests. |
+| **Suite 2: Legacy System Migration** (`track-d`) | `./track-d/` (`apps/`, `packages/`, `docs/`) | [Prompts & 3-Layer Setup](./track-d/rough-track-d.md) + [Simulated PO](./track-d/simulated-po.md). 3 sequential PRs across split legacy/new contract systems with a **100% frozen** `packages/public-contract` and 13 cumulative held-out invariant tests (`INV-0..12`). |
 
-**Claude Code CLI (exact billed tokens + USD):**
+### Earlier Calibration Tracks
+
+| Track | Location | Purpose |
+| :--- | :--- | :--- |
+| **Early Swarm Calibration** *(former Track A / v1)* | [`sequence/`](./sequence/) | 4-PR sequence comparing `vanilla`, always-on 4-subagent `heavy`, and `agent-trunk` ([report](./results-antigravity-live.md)). |
+| **Spec-Locked Sanity Check** *(former Track B)* | [`tasks/`](./tasks/) | Standalone fully-specified tasks measuring pure token overhead when zero spec ambiguity exists. |
+
+## 3. Automated Runner Commands (`N = 3` Default)
+
+**Claude Code CLI (Suite 1 — captures exact billed tokens + USD):**
 ```bash
 bash bench/run-claude-sequence-v2.sh vanilla     claude-sonnet-5-5 main --trials 3
 bash bench/run-claude-sequence-v2.sh agent-trunk claude-sonnet-5-5 main --trials 3
 ```
 
-**Antigravity CLI (`agy`, run sequentially — never parallel with `--isolate-global`):**
+**Antigravity CLI — Single Model (Suite 1 — run sequentially):**
 ```bash
 bash bench/run-agy-sequence-v2.sh vanilla     gemini-4-neon-high main --trials 3 --isolate-global
 bash bench/run-agy-sequence-v2.sh agent-trunk gemini-4-neon-high main --trials 3
 ```
 
-**Antigravity Orchestrator × `agent-trunk` combined benchmark (Sequence v2 or Track D, with actual model breakdown & subagent/audit model tracking):**
+**Antigravity Orchestrator — Suite 1 or Suite 2 (parses actual per-step & subagent models from `transcript.jsonl`):**
 ```bash
-# Dry-run check (snapshots `agy --version`, `agy models`, and ~/.gemini state without executing)
+# Dry-run environment & path check
 bash bench/run-agy-orchestrator-bench.sh --model gemini-pro-orchestrator-neon --trials 1 --dry-run
 
-# Run Orchestrator (Neon) across vanilla vs. agent-trunk (add --clean-gemini-dup to avoid ~/.gemini/GEMINI.md duplicate loading)
+# Run Suite 1 (Greenfield CRUD) or Suite 2 (Legacy Migration), N = 3 trials each
 bash bench/run-agy-orchestrator-bench.sh --suite sequence-v2 --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
 bash bench/run-agy-orchestrator-bench.sh --suite track-d     --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
 
-# Optional: compare Orchestrator directly against single-model baseline in the same report
-bash bench/run-agy-orchestrator-bench.sh --model gemini-pro-orchestrator-neon --compare-baseline gemini-4-neon-high --trials 3 --clean-gemini-dup
+# Parse actual parent & subagent model shares directly from stream/transcript logs
+node bench/agy-stream-parser.mjs /tmp/bench-*-orchestrator-*/agent-trunk-*/streams/*.ndjson
 
-# Inspect actual model handoff timeline & subagent dispatches from preserved raw stream-json logs
-node bench/agy-stream-parser.mjs /tmp/bench-v2-orchestrator-*/agent-trunk-*/streams/*.ndjson
-
-# Mechanical Rollback Gate for harness subtraction experiments (fails closed with exit 1 on regression)
+# Mechanical Rollback Gate for harness slimming experiments (exits 1 if any quality guardrail regresses)
 node bench/check-regression.mjs <baseline-runs.jsonl> <candidate-runs.jsonl>
 ```
 
-**Aggregate the committed 54-PR multi-model JSONL files (`Mean [Min..Max]` + Observed Model Breakdown):**
+**Aggregate committed JSONL logs (`Mean [Min..Max]` + Observed Model Breakdown):**
 ```bash
 node bench/summarize-runs.mjs bench/sonnet-*.jsonl bench/opus-*.jsonl bench/gemini-*.jsonl
-
-# Or aggregate the Antigravity Orchestrator (Neon) N = 3 raw JSONL files (18 PRs):
 node bench/summarize-runs.mjs bench/orchestrator-neon-*.jsonl
 ```
 
-## 4. Published Results
+## 4. Published Reports
 
-- **Step 2 Economy Subtraction Verification (Orchestrator Neon, Sequence v2 & Track D, N = 3 each, 18 PRs)**: [`results-step2-economy-subtraction.ja.md`](./results-step2-economy-subtraction.ja.md)
-- **Track D Step 1 Baseline (Orchestrator Neon, `vanilla` vs. old `agent-trunk`, N = 3, 18 PRs)**: [`results-track-d-orchestrator-old-trunk.ja.md`](./results-track-d-orchestrator-old-trunk.ja.md)
-- **Cross-Model Sequence v2 Report (Claude Sonnet 5.5, Claude Opus 5.5, Gemini 4 Neon — N = 3 each, 54 PRs)**: [`results-v2-cross-model.md`](./results-v2-cross-model.md) ([日本語](./results-v2-cross-model.ja.md))
-- **Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) Sequence v2 Report (N = 3, 18 PRs, actual parent & subagent model routing)**: [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) ([日本語](./results-v2-orchestrator.ja.md))
-- **Antigravity Cloud Live Sequence v2 Report (N = 3, 18 PRs, 6 real pre-commit bugs caught)**: [`results-v2-antigravity-live.md`](./results-v2-antigravity-live.md)
-- **Track A (v1) 4-PR Results**: [`results-antigravity-live.md`](./results-antigravity-live.md)
+- **Study 1 — Cross-Model Suite 1 (Sonnet 5.5, Opus 5.5, Gemini 4 Neon — 54 PRs)**: [`results-v2-cross-model.md`](./results-v2-cross-model.md) ([日本語](./results-v2-cross-model.ja.md))
+- **Study 2 — Antigravity Orchestrator on Suite 1 (18 PRs)**: [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) ([日本語](./results-v2-orchestrator.ja.md))
+- **Study 2 — Suite 2 Migration & Harness Slimming (36 PRs)**: [`results-step2-economy-subtraction.md`](./results-step2-economy-subtraction.md) ([日本語: Pre-Slimming](./results-track-d-orchestrator-old-trunk.ja.md) · [日本語: Slimming Comparison](./results-step2-economy-subtraction.ja.md))
+- **Supplementary**: [Antigravity Cloud Live (18 PRs)](./results-v2-antigravity-live.md) · [Early Swarm Calibration (4 PRs)](./results-antigravity-live.md)

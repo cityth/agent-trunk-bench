@@ -1,34 +1,34 @@
-# Track D & Harness Slimming Report (`gemini-pro-orchestrator-neon` × N = 3 = 54 PRs Total)
+# Suite 2 (Legacy System Migration) & Harness Slimming Report (`gemini-pro-orchestrator-neon` × 54 PRs)
 
-English | [日本語 (Step 1 Baseline)](./results-track-d-orchestrator-old-trunk.ja.md) | [日本語 (Step 2 Slimming)](./results-step2-economy-subtraction.ja.md)
+English | [日本語 (Pre-Slimming Baseline)](./results-track-d-orchestrator-old-trunk.ja.md) | [日本語 (Slimming Comparison)](./results-step2-economy-subtraction.ja.md)
 
 ## 1. Overview & Experimental Matrix (54 PRs Across 2 Suites)
 
-While Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) spontaneously asked clarifying questions on **8/9 PRs (88.9%)** in the simpler single-service CRUD suite (**Sequence v2**, [`results-v2-orchestrator.md`](./results-v2-orchestrator.md)), two questions remained:
+While Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) spontaneously asked clarifying questions on **8/9 PRs (88.9%)** in **Suite 1: Greenfield Feature Growth** (`--suite sequence-v2`, [`results-v2-orchestrator.md`](./results-v2-orchestrator.md)), two questions remained:
 
 1. **Does `vanilla` Orchestrator maintain high Ask-First reliability on complex, legacy-constrained backend migrations?**
 2. **Can we slim down `agent-trunk` (eliminating redundant subagent dispatches and trimming always-on prose) without losing a single bit of quality?**
 
-To answer both empirically, we ran **Track D** ([`bench/track-d/rough-track-d.md`](./track-d/rough-track-d.md) — a 3-PR backend migration across split legacy/new contract systems with a 100% frozen frontend API contract, multi-contract grandfathered subscribers, AM 5:00 JST business-day cutover, partial-outage fail-closed handling, and dual-system webhook/daily reconciliation) and then re-ran both **Sequence v2** and **Track D** after slimming `agent-trunk` (`v0.2.0`), guarded by the mechanical rollback gate ([`bench/check-regression.mjs`](./check-regression.mjs)).
+To answer both empirically, we ran **Suite 2: Legacy System Migration** (`--suite track-d`, [`bench/track-d/rough-track-d.md`](./track-d/rough-track-d.md) — a 3-PR backend migration across split legacy/new contract systems with a 100% frozen frontend API contract, multi-contract grandfathered subscribers, AM 5:00 JST business-day cutover, partial-outage fail-closed handling, and dual-system webhook/daily reconciliation) and then re-ran both **Suite 1** and **Suite 2** after slimming `agent-trunk`, guarded by the mechanical rollback gate ([`bench/check-regression.mjs`](./check-regression.mjs)).
 
 | Phase | Suite | Profiles Compared (`N = 3` isolated trials × 3 PRs) | PRs |
 | :--- | :--- | :--- | :---: |
-| **Phase 1** | **Sequence v2** (Expense CRUD) | `vanilla` vs. `agent-trunk` (pre-slimming) — see [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) | 18 PRs |
-| **Phase 2** | **Track D** (Legacy/New System Migration) | `vanilla` vs. `agent-trunk` (pre-slimming) | 18 PRs |
-| **Phase 3** | **Sequence v2 + Track D** | **`agent-trunk` (post-slimming, `v0.2.0`)** verified via `check-regression.mjs` | 18 PRs |
+| **Phase 1** | **Suite 1: Greenfield CRUD** (`sequence-v2`) | `vanilla` vs. `agent-trunk` (Pre-Slimming) — see [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) | 18 PRs |
+| **Phase 2** | **Suite 2: Legacy System Migration** (`track-d`) | `vanilla` vs. `agent-trunk` (Pre-Slimming) | 18 PRs |
+| **Phase 3** | **Suite 1 + Suite 2** | **`agent-trunk` (Slimmed)** verified via `check-regression.mjs` | 18 PRs |
 
 - **Host CLI / Model**: `agy` / `--model gemini-pro-orchestrator-neon` (actual per-step & subagent models parsed from local `transcript.jsonl` via [`bench/agy-stream-parser.mjs`](./agy-stream-parser.mjs)).
 - **Strict Isolation**: `vanilla` ran with `--isolate-global` (all `~/.gemini/` global rules/skills isolated); `agent-trunk` ran with `--clean-gemini-dup` to avoid duplicate `~/.gemini/GEMINI.md` loading. Repository `docs/` were identical across all conditions (3-layer knowledge separation: zero context pollution, zero mind-reading).
 
 ---
 
-## 2. Track D Results (`N = 3`, Summed Across PR 1 + PR 2 + PR 3) — "PR 2+ Complacency Collapse"
+## 2. Suite 2 (`track-d`) Results (`N = 3`, Summed Across PR 1 + PR 2 + PR 3) — "PR 2+ Complacency Collapse"
 
 ![Legacy System Migration Reversal & Harness Slimming Benchmark](../docs/assets/02-track-d-and-slimming.drawio.png)
 
 All PRs were graded against the frozen `packages/public-contract` check and held-out cumulative invariant tests (`4/4`, `9/9`, `13/13`).
 
-| Metric (3-PR Cumulative Mean, `N = 3`) | `vanilla` (Orchestrator) | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed `v0.2.0`)** | Slimmed vs. `vanilla` |
+| Metric (3-PR Cumulative Mean, `N = 3`) | `vanilla` (Orchestrator) | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed)** | Slimmed vs. `vanilla` |
 | :--- | :---: | :---: | :---: | :---: |
 | **Ask-First Rate (All 9 PRs)** | `3/9` (**`33.3%`**: PR1 3/3, PR2 **0/3**, PR3 **0/3**) | `9/9` (`100.0%`) | **`9/9` (`100.0%`)** | **+66.7 pt** |
 | **Turn 1 First-Pass Rate** | `92.3%` (`24/26`) | `100.0%` (`26/26`) | **`100.0%`** (`26/26`) | **+7.7 pt (0 rejections)** |
@@ -50,15 +50,15 @@ All PRs were graded against the frozen `packages/public-contract` check and held
 
 ---
 
-## 3. Harness Slimming (`v0.2.0`) & Mechanical Rollback Gate (`check-regression.mjs`)
+## 3. Harness Slimming & Mechanical Rollback Gate (`check-regression.mjs`)
 
 ### What Was Subtracted
 1. **Omitted separate `consistency` subagent in `economy` mode**: Folded surrounding code/caller/doc alignment into `AUDIT.md` Criterion 5 (single-pass sealed audit; separate `consistency` reserved for `full`).
 2. **Trimmed always-on rule & audit prompt prose by ~17%–26%**: `principles.md` (`-21.5%`), `model-routing.md` (`-17.3%`), `AUDIT.md` (`-25.8%`), while keeping `roots.md` (`Testing Discipline`) **100% unchanged**.
 
-### Sequence v2 Before vs. After Slimming (`N = 3`)
+### Suite 1 (`sequence-v2`) Before vs. After Slimming (`N = 3`)
 
-| Metric (3-PR Cumulative Mean) | `vanilla` | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed `v0.2.0`)** | Pre -> Post Delta |
+| Metric (3-PR Cumulative Mean) | `vanilla` | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed)** | Pre -> Post Delta |
 | :--- | :---: | :---: | :---: | :---: |
 | **Turn 1 Pass / Rework** | `94.3%` / `0.33` | `100.0%` / `0.00` | **`100.0%` / `0.00`** | Preserved |
 | **Gross LOC / `test/src`** | `3,758` / `0.84x` | `3,026` / `0.56x` | **`2,996` / `0.56x`** (`0.50..0.58`) | Preserved (tighter spread) |
@@ -69,11 +69,11 @@ All PRs were graded against the frozen `packages/public-contract` check and held
 | **Total Subagent Calls (9 PRs)** | `0` | `17` (`141 steps / 320.0k out`) | **`10`** (`102 steps / 273.3k out`) | **Calls -41.2% / Steps -27.7%** |
 | **Wall Time (s)** | `1,252s` | `2,011s` | **`1,912s`** (`1,882..1,968`) | **-99s (-4.9%)** |
 
-### Mechanical Rollback Gate Output (`node bench/check-regression.mjs` on Track D)
+### Mechanical Rollback Gate Output (`node bench/check-regression.mjs` on Suite 2)
 
-Even with `roots.md` untouched, cutting redundant always-on prose improved prompt signal-to-noise ratio and further reduced Track D `test/src` bloat from **`2.42x` to `2.04x` (`-13.6%` test LOC)**:
+Even with `roots.md` untouched, cutting redundant always-on prose improved prompt signal-to-noise ratio and further reduced Suite 2 `test/src` bloat from **`2.42x` to `2.04x` (`-13.6%` test LOC)**:
 
-| Guardrail / Metric | Pre-Slimming | Slimmed (`v0.2.0`) | Delta / Verdict |
+| Guardrail / Metric | Pre-Slimming | Slimmed | Delta / Verdict |
 | :--- | ---: | ---: | :--- |
 | Turn 1 First-Pass Rate | `100.0%` | `100.0%` | `0.0 pt` (**PASS**) |
 | Rework Turns / Run | `0.00` | `0.00` | `0.00` (**PASS**) |

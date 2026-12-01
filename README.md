@@ -2,67 +2,118 @@
 
 English | [日本語](./README.ja.md)
 
-A self-contained **TypeScript + Node.js Expense Tracker HTTP API** benchmark suite measuring **real-world rework churn, gross code/test output volume, billed tokens/USD, and cross-feature regressions across sequential PRs** — comparing `vanilla` (no harness), `heavy` (always-on multi-agent harness), and [`agent-trunk`](https://github.com/cityth/agent-trunk) under strict soil isolation.
+Multi-PR coding-agent benchmark suite for [`agent-trunk`](https://github.com/cityth/agent-trunk). Instead of one-shot algorithmic puzzles, this repository measures **what actually breaks on living codebases across sequential PRs**: spec-misalignment rework, test bloat (`test/src` ratio), cross-PR regressions, token/cost efficiency, and hidden model routing under strict global-config isolation (`N = 3` independent trials per condition).
 
-## Why This Benchmark Exists (Design Goals)
+---
 
-Most coding-agent benchmarks measure one-shot algorithmic puzzles or fully specified single-PR tickets. Real-world software engineering fails in very different places:
+## 1. Repository Layout & The Two Benchmark Suites
 
-1. **Ambiguous, Business-Style Wishes (Not Pre-Digested Specs)**: Stakeholders say *"add an approval flow and monthly department budgets, and handle over-budget cleanly"* — not a 40-line OpenAPI spec. Jumping straight into code produces thousands of lines of throwaway churn when Product Owner (PO) rules turn out differently (soft warning vs. hard block, April-start fiscal quarters, CSV BOM/CRLF, etc.).
-2. **Evolving & Growing Codebase Management (3+ Months of Sequential PRs)**: A one-off throwaway script does not need a harness. Living repositories accumulate code across sequential PRs where **each new PR must respect invariants introduced in earlier PRs** (e.g., PR 3's quarterly period close locking PR 1's approval endpoints and PR 2's CSV import without breaking backward compatibility or bloating `test/src` ratios).
-3. **The Harness Weight Spectrum**: Heavy, always-on multi-agent harnesses pay off only for large, well-funded autonomous pipelines; for everyday individual and small-team engineering, a **lightweight ask-first harness** (`Single × economy` + minimal verified soil + risk-tiered Sealed Audit) delivers dramatic rework elimination without 2–4x swarm overhead.
-4. **Strict Soil Isolation + Multi-Trial Averaging (`N >= 3`)**: Base commits contain **zero `AGENTS.md`, `AUDIT.md`, or `.claude/`**. Worktrees are provisioned cleanly via `bash bench/prepare-worktree.sh`, global configs are strictly isolated (`claude --setting-sources project` / `run-agy-sequence-v2.sh --isolate-global`), and every condition averages **N = 3 independent trials** (`Mean [Min..Max]`) to control LLM stochastic variance.
+Why two suites? Because an agent that looks great on a clean 400-line CRUD app can still collapse on a legacy-constrained backend migration. Both apps live in this repository under isolated paths:
 
-## Headline Results — Sequence v2 (3 Frontier Models × N = 3 = 54 PRs)
+```text
+agent-trunk-bench/
+├── src/ , tests/ , docs/api.md   # Suite 1 app: Single-service Expense HTTP API (--suite sequence-v2)
+├── track-d/                      # Suite 2 app: Multi-package Legacy/New System Migration (--suite track-d)
+│   ├── apps/{api,worker}/        #   API server & webhook/reconciliation worker
+│   ├── packages/public-contract/ #   100% FROZEN frontend contract (any diff = instant FAIL)
+│   ├── packages/{legacy-provider,new-provider,user-db}/
+│   └── docs/                     #   Architecture & legacy contract docs (shared across all profiles)
+├── bench/                        # Isolation scripts, held-out acceptance suites, parsers, raw JSONL & reports
+└── docs/assets/                  # Visual benchmark summary diagrams (.drawio.png)
+```
 
-Full cross-vendor report: **[`bench/results-v2-cross-model.md`](./bench/results-v2-cross-model.md)** ([日本語レポート](./bench/results-v2-cross-model.ja.md))
+| Suite (`--suite` CLI flag) | Target Codebase & Scenario (3 Sequential PRs) | What It Stress-Tests |
+| :--- | :--- | :--- |
+| **Suite 1: Greenfield Feature Growth**<br>(`sequence-v2`, root `src/`) | Add (1) approvals & monthly department budgets, (2) CSV import/export, and (3) quarterly period close to a clean single-service TypeScript API. | Whether the agent asks 2–3 ambiguous business rules up front instead of guessing, and avoids `test/src` bloat or cross-endpoint regressions. |
+| **Suite 2: Legacy System Migration**<br>(`track-d`, `track-d/`) | Migrate a backend from a legacy system to a new system while **split contract records** remain in both systems (common in insurance/finance) and `packages/public-contract` is **100% frozen**: (1) AM 5:00 cutover, (2) grandfathered multi-contract hybrid routing + fail-closed partial outage, (3) dual-system webhooks & daily reconciliation. | **Mid-project discipline ("PR 2+ complacency")**: whether the agent keeps verifying specs on PR 2 & PR 3 *after* getting familiar with the repository on PR 1. |
 
-| Model (CLI, `N = 3`) | Profile | Turn 1 Pass | Rework / Run | Gross Written KB | Output Tokens | Wall Time | Billed USD |
-| --- | --- | :---: | :---: | ---: | ---: | ---: | ---: |
+<details>
+<summary><strong>Why is the CLI flag named <code>sequence-v2</code>, and where are earlier calibration tracks (<code>heavy</code> swarm, single-task)?</strong></summary>
+
+During initial harness design, we ran two calibration tracks before locking the two main `N = 3` suites above:
+- **Early Swarm Calibration (`bench/sequence/` — 4-PR prototype)**: Tested `vanilla` vs. an always-on 4-subagent swarm (`heavy`) vs. `agent-trunk`. Because `heavy` burned >21 min and `+1,656` LOC on PR 1 alone (7.4x bloat), main multi-trial benchmarks focus on `vanilla` vs. lightweight `agent-trunk` (`Single × economy`). Report: [`bench/results-antigravity-live.md`](./bench/results-antigravity-live.md).
+- **Spec-Locked Sanity Check (`bench/tasks/`)**: Standalone fully-specified tasks measuring pure prompt overhead when zero ambiguity exists.
+- `sequence-v2` is the hardened 3-PR multi-trial version of Suite 1 with a fixed Simulated Product Owner card and 17 cumulative held-out acceptance tests.
+</details>
+
+---
+
+## 2. Study 1 — Single Frontier Models on Suite 1 (54 PRs)
+
+3 models × 2 profiles (`vanilla` vs. `agent-trunk`) × `N = 3` trials × 3 sequential PRs = **54 PRs**.
+Full report: **[`bench/results-v2-cross-model.md`](./bench/results-v2-cross-model.md)** ([日本語](./bench/results-v2-cross-model.ja.md))
+
+- In `vanilla`, single frontier models asked clarifying questions on **0 out of 27 PRs**, guessing business rules and triggering rework on every trial (`3.0–3.7` reworks/run).
+- With `agent-trunk`, all 3 models hit **27/27 first-pass acceptance (0 rework)**, cutting gross code written by **53%–69%** — allowing **Sonnet 5.5 + `agent-trunk` ($2.78 / 193s)** to beat **vanilla Opus 5.5 ($8.48 / 1,215s)** at **~1/3 the cost and 6.3x the speed**.
+
+| Model (CLI, `N = 3` Mean Across 3 PRs) | Profile | Turn-1 Pass | Rework / Run | Gross Written KB | Output Tokens | Wall Time | Billed USD |
+| :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: |
 | `claude-sonnet-5-5` (Claude Code) | `vanilla` | 40.2% | 3.67 | 216.4 KB | 90,738 | 586s | $3.15 |
 | `claude-sonnet-5-5` (Claude Code) | **`agent-trunk`** | **100.0%** | **0.00** | **67.7 KB** (-68.7%) | **21,738** (-76.0%) | **193s** (-67.1%) | **$2.78** (-11.5%) |
 | `claude-opus-5-5` (Claude Code) | `vanilla` | 44.8% | 3.00 | 185.1 KB | 135,532 | 1,215s | $8.48 |
 | `claude-opus-5-5` (Claude Code) | **`agent-trunk`** | **100.0%** | **0.00** | **87.2 KB** (-52.9%) | **97,203** (-28.3%) | **1,123s** (-7.6%) | **$7.72** (-9.0%) |
-| `gemini-4-neon-high` (Antigravity CLI) | `vanilla` | 48.3% | 3.00 | 290.6 KB | 230,952 | 5,561s *(T3: 2,501s)* | N/A |
+| `gemini-4-neon-high` (Antigravity CLI) | `vanilla` | 48.3% | 3.00 | 290.6 KB | 230,952 | 5,561s *(clean: 2,501s)* | N/A |
 | `gemini-4-neon-high` (Antigravity CLI) | **`agent-trunk`** | **100.0%** | **0.00** | **125.6 KB** (-56.8%) | **180,958** (-21.6%) | **2,357s** (2,184..2,469) | N/A |
 
-## Headline Results — Antigravity Orchestrator (`gemini-pro-orchestrator-neon`, 54 PRs)
+---
 
-Actual per-step & subagent routing parsed from local `transcript.jsonl` logs (**~59%–67% Hydrogen** in parent steps; **100% Hydrogen / 0% Neon** across all subagent audits). Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestrator.md)** & **[`bench/results-step2-economy-subtraction.md`](./bench/results-step2-economy-subtraction.md)** ([日本語](./bench/results-step2-economy-subtraction.ja.md)).
+## 3. Study 2 — Host Auto-Router (`Antigravity Orchestrator`) Across Suite 1 & Suite 2 + Harness Slimming (54 PRs)
+
+Next, we tested Antigravity's dynamic router (`gemini-pro-orchestrator-neon`) across **both Suite 1 and Suite 2**, parsing local `transcript.jsonl` logs to expose actual per-step model routing, and verified a slimmed `agent-trunk` (`Pre-Slimming -> Slimmed`) with an automated rollback gate ([`bench/check-regression.mjs`](./bench/check-regression.mjs)).
+
+Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestrator.md)** (Suite 1) & **[`bench/results-step2-economy-subtraction.md`](./bench/results-step2-economy-subtraction.md)** (Suite 2 + Slimming; [日本語](./bench/results-step2-economy-subtraction.ja.md)).
 
 ![Antigravity Orchestrator Hidden Model Routing & CRUD Benchmark](./docs/assets/01-orchestrator-routing.drawio.png)
 
 ![Legacy System Migration Reversal & Harness Slimming Benchmark](./docs/assets/02-track-d-and-slimming.drawio.png)
 
-| Suite (`N = 3` × 3 PRs) | Profile | Ask-First | Turn 1 Pass | Rework / Run | Gross LOC | Net `test/src` | Parent Input | Wall Time (Clean) |
+### Four Empirical Takeaways (54 PRs)
+1. **Hidden Model Routing Measured**: Parent sessions consistently ran **~59%–67% `gemini-4-hydrogen-high`** and **~33%–41% `gemini-4-neon-high`** (with Neon generating ~47%–57% of output tokens), while **100% of subagent dispatches (0% Neon)** ran on Hydrogen (`hydrogen-tiered-xhigh`).
+2. **Suite 1 (Greenfield CRUD)**: `vanilla` Orchestrator spontaneously asked first on **8/9 PRs (88.9%)** and finished in `1,252s` — exposing an unnecessary separate `consistency` subagent in pre-slimming `agent-trunk`.
+3. **Suite 2 (Legacy Migration — "PR 2+ Complacency Collapse")**: `vanilla` asked questions on **3/3 PR 1 runs (unfamiliar repo), then dropped to 0/6 on PR 2 & PR 3** once the codebase felt familiar, failing acceptance on every subsequent PR (`2.00` reworks/run, test bloat spiking up to `14.61x`). Slimmed `agent-trunk` held **9/9 Ask-First and 0 rework**, reversing every metric (**`-40.5%` gross LOC, `-48.9%` test LOC, `-26.3%` input tokens, `-39.6%` clean wall time**).
+4. **Harness Slimming Improved SNR**: Removing the separate `consistency` subagent and trimming ~20% of redundant always-on prose kept **100% Turn-1 pass** and cut Suite 2 test bloat another **13.6% (`2.42x -> 2.04x`)** without changing a single word of `roots.md`.
+
+| Suite (`N = 3` Mean Across 3 PRs) | Profile | Ask-First | Turn-1 Pass | Rework / Run | Gross LOC | Net `test/src` | Parent Input | Wall Time (Clean) |
 | :--- | :--- | :---: | :---: | :---: | ---: | :---: | ---: | ---: |
-| **Sequence v2** *(Simple CRUD)* | `vanilla` | 8/9 (88.9%) | 94.3% | 0.33 (380 LOC) | 3,758 | `0.84x` | **3.46M** | **1,252s** |
-| **Sequence v2** *(Simple CRUD)* | **`agent-trunk` (`v0.2.0`)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,996** (-20.3%) | **`0.56x`** (-33.9% test) | 4.60M | 1,912s *(~200s/PR audit)* |
-| **Track D** *(Legacy Migration)* | `vanilla` | 3/9 (**33.3%**\*) | 92.3% | 2.00 (815 LOC) | 3,784 | `3.96x` *(max 14.6x)* | 6.25M | 2,957s |
-| **Track D** *(Legacy Migration)* | **`agent-trunk` (`v0.2.0`)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
+| **Suite 1** *(Greenfield CRUD)* | `vanilla` | 8/9 (88.9%) | 94.3% | 0.33 (380 LOC) | 3,758 | `0.84x` | **3.46M** | **1,252s** |
+| **Suite 1** *(Greenfield CRUD)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,996** (-20.3%) | **`0.56x`** (-33.9% test) | 4.60M | 1,912s *(~200s/PR audit)* |
+| **Suite 2** *(Legacy Migration)* | `vanilla` | 3/9 (**33.3%**) | 92.3% | 2.00 (815 LOC) | 3,784 | `3.96x` *(max 14.6x)* | 6.25M | 2,957s |
+| **Suite 2** *(Legacy Migration)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
 
-*\*PR 2+ Complacency Collapse: on Track D (frozen FE contract + split legacy/new contract systems), `vanilla` Orchestrator asked questions on **3/3 PR 1** runs (unfamiliar repo) then dropped to **0/6 on PR 2 & PR 3**, triggering PO rejection on every subsequent PR.*
+---
 
-## Quickstart
+## 4. Quickstart (Verify Both Base Applications)
 
 ```bash
 npm ci
-npm run typecheck
-npm run lint
-npm test
-npm run build
+
+# Verify Suite 1 base app (root: Expense HTTP API)
+npm run typecheck && npm run lint && npm test && npm run build
+
+# Verify Suite 2 base app (track-d/: Legacy/New System Migration)
+npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --prefix track-d test
 ```
 
-## Key Documents
+For isolated worktree creation (`--isolate-global`, `--setting-sources project`) and automated `N = 3` runner commands, see **[`bench/README.md`](./bench/README.md)**.
 
-- Isolation protocol & track overview: [`bench/README.md`](./bench/README.md)
-- Primary Sequence v2 scenario (3-Month Operations & Rework): [`bench/sequence-v2/rough-sequence-v2.md`](./bench/sequence-v2/rough-sequence-v2.md) ([日本語](./bench/sequence-v2/rough-sequence-v2.ja.md)) · Fixed Simulated PO: [`bench/sequence-v2/simulated-po.md`](./bench/sequence-v2/simulated-po.md)
-- Track D scenario (Backend-Only Legacy Cohort Migration, Frozen FE Contract, Multi-Contract Subscribers): [`bench/track-d/rough-track-d.md`](./bench/track-d/rough-track-d.md) · Fixed Simulated PO: [`bench/track-d/simulated-po.md`](./bench/track-d/simulated-po.md)
-- Cross-model N = 3 report (Claude Code + Antigravity CLI): [`bench/results-v2-cross-model.md`](./bench/results-v2-cross-model.md) ([日本語](./bench/results-v2-cross-model.ja.md))
-- Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) Sequence v2 N = 3 report (actual parent & subagent model routing): [`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestrator.md) ([日本語](./bench/results-v2-orchestrator.ja.md))
-- Track D & Harness Slimming (`v0.2.0`) N = 3 reports: [`bench/results-step2-economy-subtraction.md`](./bench/results-step2-economy-subtraction.md) ([Step 1 日本語](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [Step 2 日本語](./bench/results-step2-economy-subtraction.ja.md))
-- Antigravity Cloud live N = 3 report (incl. 6 pre-commit audit catches): [`bench/results-v2-antigravity-live.md`](./bench/results-v2-antigravity-live.md)
-- Automated runners & gates: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs)
+---
+
+## 5. Document & Tooling Index
+
+### Scenarios & Held-Out Rubrics
+- **Suite 1 (`sequence-v2`)**: [Prompts (EN)](./bench/sequence-v2/rough-sequence-v2.md) · [Prompts (日本語)](./bench/sequence-v2/rough-sequence-v2.ja.md) · [Simulated PO Card](./bench/sequence-v2/simulated-po.md)
+- **Suite 2 (`track-d`)**: [Prompts & 3-Layer Setup](./bench/track-d/rough-track-d.md) · [Simulated PO Card](./bench/track-d/simulated-po.md) · [Target App Docs](./track-d/docs/architecture.md)
+
+### Benchmark Reports
+- **Study 1 — 3 Frontier Models on Suite 1 (54 PRs)**: [English](./bench/results-v2-cross-model.md) · [日本語](./bench/results-v2-cross-model.ja.md)
+- **Study 2 — Antigravity Orchestrator on Suite 1 (18 PRs)**: [English](./bench/results-v2-orchestrator.md) · [日本語](./bench/results-v2-orchestrator.ja.md)
+- **Study 2 — Suite 2 Migration & Harness Slimming (36 PRs)**: [English Combined](./bench/results-step2-economy-subtraction.md) · [日本語 (Pre-Slimming)](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [日本語 (Slimming Comparison)](./bench/results-step2-economy-subtraction.ja.md)
+- **Supplementary / Calibration**: [Antigravity Cloud Live (Suite 1, 18 PRs)](./bench/results-v2-antigravity-live.md) · [Early Swarm Calibration (4 PRs)](./bench/results-antigravity-live.md)
+
+### Runners, Parsers & Regression Gates
+- Isolation protocol & CLI guide: [`bench/README.md`](./bench/README.md) · Soil profiles: [`bench/profiles/`](./bench/profiles/README.md)
+- Automated runners: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh)
+- Log parsers & rollback gate: [`bench/agy-stream-parser.mjs`](./bench/agy-stream-parser.mjs) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs)
 
 ## License
 

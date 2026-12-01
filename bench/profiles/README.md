@@ -1,9 +1,9 @@
 # Benchmark Soil Profiles
 
-Each benchmark condition starts from the exact same pure codebase (`main`, which intentionally has NO `AGENTS.md`, NO `AUDIT.md`, and NO `.claude/` in the repository root):
+Each benchmark run starts from the exact same clean base commit (`main`, with zero `AGENTS.md`, `AUDIT.md`, or `.claude/` in either `./` or `./track-d/`):
 
 - **`vanilla/`**: Empty soil — zero repo rules, zero global rules, zero skills.
-- **`heavy/`**: Typical always-on handbook + mandatory 4-subagent swarm workflow (`CLAUDE.md` / `AGENTS.md`), zero `agent-trunk`.
-- **`agent-trunk/`**: Real `AGENTS.md` (26 lines with `Fast Path` & `Audit Scope`) + `AUDIT.md` + `agent-trunk` trunk rules & on-demand 9 skills (`host-default`, `economy`).
+- **`agent-trunk/`**: Suite-specific `AGENTS.md` (`AGENTS.md` for Suite 1 `./`; `track-d-AGENTS.md` copied as `track-d/AGENTS.md` for Suite 2) + `AUDIT.md` + `agent-trunk` global trunk rules & on-demand skills (`host-default`, `economy`).
+- **`heavy/`** *(used in early 4-PR swarm calibration only)*: Always-on handbook + mandatory 4-subagent swarm workflow (`CLAUDE.md` / `AGENTS.md`).
 
-Use `bash bench/prepare-worktree.sh <vanilla|heavy|agent-trunk> <target-dir>` to build a clean isolated worktree with zero cross-profile contamination.
+Use `bash bench/prepare-worktree.sh <vanilla|heavy|agent-trunk> <target-dir> main --suite <sequence-v2|track-d>` to provision an isolated worktree.
