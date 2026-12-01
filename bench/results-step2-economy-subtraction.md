@@ -24,6 +24,8 @@ To answer both empirically, we ran **Track D** ([`bench/track-d/rough-track-d.md
 
 ## 2. Track D Results (`N = 3`, Summed Across PR 1 + PR 2 + PR 3) — "PR 2+ Complacency Collapse"
 
+![Legacy System Migration Reversal & Harness Slimming Benchmark](../docs/assets/02-track-d-and-slimming.drawio.png)
+
 All PRs were graded against the frozen `packages/public-contract` check and held-out cumulative invariant tests (`4/4`, `9/9`, `13/13`).
 
 | Metric (3-PR Cumulative Mean, `N = 3`) | `vanilla` (Orchestrator) | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed `v0.2.0`)** | Slimmed vs. `vanilla` |

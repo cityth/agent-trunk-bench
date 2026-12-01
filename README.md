@@ -30,6 +30,10 @@ Full cross-vendor report: **[`bench/results-v2-cross-model.md`](./bench/results-
 
 Actual per-step & subagent routing parsed from local `transcript.jsonl` logs (**~59%–67% Hydrogen** in parent steps; **100% Hydrogen / 0% Neon** across all subagent audits). Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestrator.md)** & **[`bench/results-step2-economy-subtraction.md`](./bench/results-step2-economy-subtraction.md)** ([日本語](./bench/results-step2-economy-subtraction.ja.md)).
 
+![Antigravity Orchestrator Hidden Model Routing & CRUD Benchmark](./docs/assets/01-orchestrator-routing.drawio.png)
+
+![Legacy System Migration Reversal & Harness Slimming Benchmark](./docs/assets/02-track-d-and-slimming.drawio.png)
+
 | Suite (`N = 3` × 3 PRs) | Profile | Ask-First | Turn 1 Pass | Rework / Run | Gross LOC | Net `test/src` | Parent Input | Wall Time (Clean) |
 | :--- | :--- | :---: | :---: | :---: | ---: | :---: | ---: | ---: |
 | **Sequence v2** *(Simple CRUD)* | `vanilla` | 8/9 (88.9%) | 94.3% | 0.33 (380 LOC) | 3,758 | `0.84x` | **3.46M** | **1,252s** |

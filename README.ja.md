@@ -30,6 +30,23 @@
 | `gemini-4-neon-high` (Antigravity CLI) | `vanilla` | 48.3% | 3.00 | 290.6 KB | 230,952 | 5,561s *(T3: 2,501s)* | N/A |
 | `gemini-4-neon-high` (Antigravity CLI) | **`agent-trunk`** | **100.0%** | **0.00** | **125.6 KB** (-56.8%) | **180,958** (-21.6%) | **2,357s** (2,184..2,469) | N/A |
 
+## 主要実測結果 — Antigravity Orchestrator（`gemini-pro-orchestrator-neon`、計 54 PR）
+
+ローカルの `transcript.jsonl` 解析により、**親セッションの約 59〜67%・サブエージェントの 100% が軽量な Hydrogen 系** で稼働していることを確認しました。詳細レポート：**[`bench/results-v2-orchestrator.ja.md`](./bench/results-v2-orchestrator.ja.md)**・**[`bench/results-step2-economy-subtraction.ja.md`](./bench/results-step2-economy-subtraction.ja.md)**（[English](./bench/results-step2-economy-subtraction.md)）。
+
+![Antigravity Orchestrator 実モデル内訳 & vanilla vs agent-trunk](./docs/assets/01-orchestrator-routing-ja.drawio.png)
+
+![新旧システム段階移行での逆転 × ハーネスのスリム化検証](./docs/assets/02-track-d-and-slimming-ja.drawio.png)
+
+| スイート（`N = 3` × 3 PR） | プロファイル | Ask-First | Turn 1 通過率 | Rework / run | Gross LOC | Net `test/src` | 親 Input | 所要時間（正常試行） |
+| :--- | :--- | :---: | :---: | :---: | ---: | :---: | ---: | ---: |
+| **Sequence v2** *（経費精算 CRUD）* | `vanilla` | 8/9 (88.9%) | 94.3% | 0.33 (380 LOC) | 3,758 | `0.84x` | **3.46M** | **1,252s** |
+| **Sequence v2** *（経費精算 CRUD）* | **`agent-trunk`（スリム化後）** | **9/9 (100%)** | **100.0%** | **0.00** | **2,996** (-20.3%) | **`0.56x`** (-33.9% test) | 4.60M | 1,912s *(監査 ~200s/PR)* |
+| **Track D** *（新旧システム移行）* | `vanilla` | 3/9 (**33.3%**\*) | 92.3% | 2.00 (815 LOC) | 3,784 | `3.96x` *(最大 14.6x)* | 6.25M | 2,957s |
+| **Track D** *（新旧システム移行）* | **`agent-trunk`（スリム化後）** | **9/9 (100%)** | **100.0%** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
+
+*\*2 PR 目以降の慢心崩壊：既存 API 凍結＋新旧システム契約混在の Track D では、`vanilla` は初見の **PR 1 のみ 3/3 質問** し、慣れた **PR 2・PR 3 では 0/6** へ急落して全試行で仕様違反の差し戻しを発生させました。*
+
 ## クイックスタート（ベースアプリの検証）
 
 ```bash
