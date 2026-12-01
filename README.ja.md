@@ -47,7 +47,7 @@ npm run build
 - Track D シナリオ（BE 閉じ勘定／決済事業者移行・複数契約お宝コホート・凍結 FE 契約）: [`bench/track-d/rough-track-d.md`](./bench/track-d/rough-track-d.md) · 固定 Simulated PO 回答カード: [`bench/track-d/simulated-po.md`](./bench/track-d/simulated-po.md)
 - 3 モデル横断 N = 3 実測レポート（Claude Code + Antigravity CLI）: [`bench/results-v2-cross-model.ja.md`](./bench/results-v2-cross-model.ja.md)（[English](./bench/results-v2-cross-model.md)）
 - Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) Sequence v2 N = 3 レポート（親・サブエージェント実モデル内訳）: [`bench/results-v2-orchestrator.ja.md`](./bench/results-v2-orchestrator.ja.md)（[English](./bench/results-v2-orchestrator.md)）
-- Track D & Step 2 引き算検証 N = 3 レポート（Antigravity Orchestrator）: [Step 1 ベースライン](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [Step 2 引き算検証（Sequence v2 & Track D）](./bench/results-step2-economy-subtraction.ja.md)
+- Track D & Step 2 引き算検証 N = 3 レポート（Antigravity Orchestrator）: [Step 1 ベースライン](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [Step 2 引き算検証（Sequence v2 & Track D）](./bench/results-step2-economy-subtraction.ja.md)（[English](./bench/results-step2-economy-subtraction.md)）
 - Antigravity Cloud ライブ N = 3 レポート（コミット前実バグ 6 件検出）: [`bench/results-v2-antigravity-live.md`](./bench/results-v2-antigravity-live.md)
 - 自動実行ランナー・集計・ロールバックゲート: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs)
 

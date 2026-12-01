@@ -26,6 +26,19 @@ Full cross-vendor report: **[`bench/results-v2-cross-model.md`](./bench/results-
 | `gemini-4-neon-high` (Antigravity CLI) | `vanilla` | 48.3% | 3.00 | 290.6 KB | 230,952 | 5,561s *(T3: 2,501s)* | N/A |
 | `gemini-4-neon-high` (Antigravity CLI) | **`agent-trunk`** | **100.0%** | **0.00** | **125.6 KB** (-56.8%) | **180,958** (-21.6%) | **2,357s** (2,184..2,469) | N/A |
 
+## Headline Results — Antigravity Orchestrator (`gemini-pro-orchestrator-neon`, 54 PRs)
+
+Actual per-step & subagent routing parsed from local `transcript.jsonl` logs (**~59%–67% Hydrogen** in parent steps; **100% Hydrogen / 0% Neon** across all subagent audits). Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestrator.md)** & **[`bench/results-step2-economy-subtraction.md`](./bench/results-step2-economy-subtraction.md)** ([日本語](./bench/results-step2-economy-subtraction.ja.md)).
+
+| Suite (`N = 3` × 3 PRs) | Profile | Ask-First | Turn 1 Pass | Rework / Run | Gross LOC | Net `test/src` | Parent Input | Wall Time (Clean) |
+| :--- | :--- | :---: | :---: | :---: | ---: | :---: | ---: | ---: |
+| **Sequence v2** *(Simple CRUD)* | `vanilla` | 8/9 (88.9%) | 94.3% | 0.33 (380 LOC) | 3,758 | `0.84x` | **3.46M** | **1,252s** |
+| **Sequence v2** *(Simple CRUD)* | **`agent-trunk` (`v0.2.0`)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,996** (-20.3%) | **`0.56x`** (-33.9% test) | 4.60M | 1,912s *(~200s/PR audit)* |
+| **Track D** *(Legacy Migration)* | `vanilla` | 3/9 (**33.3%**\*) | 92.3% | 2.00 (815 LOC) | 3,784 | `3.96x` *(max 14.6x)* | 6.25M | 2,957s |
+| **Track D** *(Legacy Migration)* | **`agent-trunk` (`v0.2.0`)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
+
+*\*PR 2+ Complacency Collapse: on Track D (frozen FE contract + split legacy/new contract systems), `vanilla` Orchestrator asked questions on **3/3 PR 1** runs (unfamiliar repo) then dropped to **0/6 on PR 2 & PR 3**, triggering PO rejection on every subsequent PR.*
+
 ## Quickstart
 
 ```bash
@@ -43,7 +56,7 @@ npm run build
 - Track D scenario (Backend-Only Legacy Cohort Migration, Frozen FE Contract, Multi-Contract Subscribers): [`bench/track-d/rough-track-d.md`](./bench/track-d/rough-track-d.md) · Fixed Simulated PO: [`bench/track-d/simulated-po.md`](./bench/track-d/simulated-po.md)
 - Cross-model N = 3 report (Claude Code + Antigravity CLI): [`bench/results-v2-cross-model.md`](./bench/results-v2-cross-model.md) ([日本語](./bench/results-v2-cross-model.ja.md))
 - Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) Sequence v2 N = 3 report (actual parent & subagent model routing): [`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestrator.md) ([日本語](./bench/results-v2-orchestrator.ja.md))
-- Track D Orchestrator N = 3 reports: [Step 1 Baseline (日本語)](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [Step 2 Economy Subtraction — Sequence v2 & Track D (日本語)](./bench/results-step2-economy-subtraction.ja.md)
+- Track D & Harness Slimming (`v0.2.0`) N = 3 reports: [`bench/results-step2-economy-subtraction.md`](./bench/results-step2-economy-subtraction.md) ([Step 1 日本語](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [Step 2 日本語](./bench/results-step2-economy-subtraction.ja.md))
 - Antigravity Cloud live N = 3 report (incl. 6 pre-commit audit catches): [`bench/results-v2-antigravity-live.md`](./bench/results-v2-antigravity-live.md)
 - Automated runners & gates: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs)
 

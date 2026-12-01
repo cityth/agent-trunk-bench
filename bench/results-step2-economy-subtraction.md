@@ -1,0 +1,82 @@
+# Track D & Harness Slimming Report (`gemini-pro-orchestrator-neon` × N = 3 = 54 PRs Total)
+
+English | [日本語 (Step 1 Baseline)](./results-track-d-orchestrator-old-trunk.ja.md) | [日本語 (Step 2 Slimming)](./results-step2-economy-subtraction.ja.md)
+
+## 1. Overview & Experimental Matrix (54 PRs Across 2 Suites)
+
+While Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) spontaneously asked clarifying questions on **8/9 PRs (88.9%)** in the simpler single-service CRUD suite (**Sequence v2**, [`results-v2-orchestrator.md`](./results-v2-orchestrator.md)), two questions remained:
+
+1. **Does `vanilla` Orchestrator maintain high Ask-First reliability on complex, legacy-constrained backend migrations?**
+2. **Can we slim down `agent-trunk` (eliminating redundant subagent dispatches and trimming always-on prose) without losing a single bit of quality?**
+
+To answer both empirically, we ran **Track D** ([`bench/track-d/rough-track-d.md`](./track-d/rough-track-d.md) — a 3-PR backend migration across split legacy/new contract systems with a 100% frozen frontend API contract, multi-contract grandfathered subscribers, AM 5:00 JST business-day cutover, partial-outage fail-closed handling, and dual-system webhook/daily reconciliation) and then re-ran both **Sequence v2** and **Track D** after slimming `agent-trunk` (`v0.2.0`), guarded by the mechanical rollback gate ([`bench/check-regression.mjs`](./check-regression.mjs)).
+
+| Phase | Suite | Profiles Compared (`N = 3` isolated trials × 3 PRs) | PRs |
+| :--- | :--- | :--- | :---: |
+| **Phase 1** | **Sequence v2** (Expense CRUD) | `vanilla` vs. `agent-trunk` (pre-slimming) — see [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) | 18 PRs |
+| **Phase 2** | **Track D** (Legacy/New System Migration) | `vanilla` vs. `agent-trunk` (pre-slimming) | 18 PRs |
+| **Phase 3** | **Sequence v2 + Track D** | **`agent-trunk` (post-slimming, `v0.2.0`)** verified via `check-regression.mjs` | 18 PRs |
+
+- **Host CLI / Model**: `agy` / `--model gemini-pro-orchestrator-neon` (actual per-step & subagent models parsed from local `transcript.jsonl` via [`bench/agy-stream-parser.mjs`](./agy-stream-parser.mjs)).
+- **Strict Isolation**: `vanilla` ran with `--isolate-global` (all `~/.gemini/` global rules/skills isolated); `agent-trunk` ran with `--clean-gemini-dup` to avoid duplicate `~/.gemini/GEMINI.md` loading. Repository `docs/` were identical across all conditions (3-layer knowledge separation: zero context pollution, zero mind-reading).
+
+---
+
+## 2. Track D Results (`N = 3`, Summed Across PR 1 + PR 2 + PR 3) — "PR 2+ Complacency Collapse"
+
+All PRs were graded against the frozen `packages/public-contract` check and held-out cumulative invariant tests (`4/4`, `9/9`, `13/13`).
+
+| Metric (3-PR Cumulative Mean, `N = 3`) | `vanilla` (Orchestrator) | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed `v0.2.0`)** | Slimmed vs. `vanilla` |
+| :--- | :---: | :---: | :---: | :---: |
+| **Ask-First Rate (All 9 PRs)** | `3/9` (**`33.3%`**: PR1 3/3, PR2 **0/3**, PR3 **0/3**) | `9/9` (`100.0%`) | **`9/9` (`100.0%`)** | **+66.7 pt** |
+| **Turn 1 First-Pass Rate** | `92.3%` (`24/26`) | `100.0%` (`26/26`) | **`100.0%`** (`26/26`) | **+7.7 pt (0 rejections)** |
+| **Rework Turns / Churn** | `2.00` / `815 LOC` | `0.00` / `0 LOC` | **`0.00` / `0 LOC`** | **-100%** |
+| **Gross Written LOC** | `3,784` (`3,536..4,011`) | `2,468` (`2,340..2,587`) | **`2,250`** (`2,036..2,413`) | **-40.5%** |
+| **Gross Written KB** | `130.3 KB` (`122.3..136.3`) | `85.2 KB` (`79.5..88.4`) | **`77.3 KB`** (`71.7..83.1`) | **-40.7%** |
+| **Net Prod / Test (`test/src`)** | `+747 / +2,947` (**`3.96x`**, max **`14.61x`**) | `+723 / +1,745` (`2.42x`) | **`+743 / +1,507`** (**`2.04x`** [`1.93..2.21`]) | **Test LOC -48.9%** |
+| **Parent Input Tokens** | `6,246,184` (`5.48M..7.22M`) | `4,823,152` (`4.44M..5.32M`) | **`4,602,804`** (`4.09M..5.45M`) | **-26.3%** |
+| **Parent Output (Thinking)** | `203,883` (think `101.0k`) | `168,561` (think `81.7k`) | **`166,922`** (think `79.6k`) | **-18.1%** |
+| **Parent Steps (`Neon / Hydrogen`, 9 PRs)** | `104 / 149` (`253` total) | `77 / 111` (`188` total) | **`73 / 105`** (`178` total) | **Neon steps -29.8%** |
+| **Files Read / Tool Calls** | `R:74 / T:167` | `R:68 / T:128` | **`R:70 / T:136`** | **Tools -18.6%** |
+| **Wall Time (Clean Trials / All)** | `2,957s` *(all-trial mean `6,536s`\*)* | `1,926s` *(all-trial mean `3,793s`\*)* | **`1,786s`** (`1,719..1,861s`, all clean) | **-39.6%** *(clean)* |
+
+*\*One pre-slimming trial per profile experienced laptop sleep / rate-limit wait; hardware-independent primary metrics (tokens, LOC, churn, steps, tools) include all 3 trials, and clean-trial wall times are reported alongside.*
+
+### Key Phenomenon: PR 2+ Complacency Collapse
+- **`vanilla` asked questions on 3/3 PR 1 runs (unfamiliar repo), then dropped to 0/6 on PR 2 and PR 3** once the codebase felt familiar — guessing business rules and triggering PO rejection on **every single PR 2 and PR 3 across all 3 trials** (`2.00` reworks/run, `815` LOC churn, and test bloat spiking up to **`14.61x`** [`+80` src / `+1,169` test] in T2 PR 3).
+- **`agent-trunk` maintained 9/9 (100%) Ask-First and 0 rework**, while its 100%-Hydrogen Sealed Independent Auditor caught subtle pre-commit defects in R1 (2/9 PRs pre-slimming, 1/9 post-slimming) and closed them via lightweight R2 Delta Re-checks (`4–17` steps).
+
+---
+
+## 3. Harness Slimming (`v0.2.0`) & Mechanical Rollback Gate (`check-regression.mjs`)
+
+### What Was Subtracted
+1. **Omitted separate `consistency` subagent in `economy` mode**: Folded surrounding code/caller/doc alignment into `AUDIT.md` Criterion 5 (single-pass sealed audit; separate `consistency` reserved for `full`).
+2. **Trimmed always-on rule & audit prompt prose by ~17%–26%**: `principles.md` (`-21.5%`), `model-routing.md` (`-17.3%`), `AUDIT.md` (`-25.8%`), while keeping `roots.md` (`Testing Discipline`) **100% unchanged**.
+
+### Sequence v2 Before vs. After Slimming (`N = 3`)
+
+| Metric (3-PR Cumulative Mean) | `vanilla` | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed `v0.2.0`)** | Pre -> Post Delta |
+| :--- | :---: | :---: | :---: | :---: |
+| **Turn 1 Pass / Rework** | `94.3%` / `0.33` | `100.0%` / `0.00` | **`100.0%` / `0.00`** | Preserved |
+| **Gross LOC / `test/src`** | `3,758` / `0.84x` | `3,026` / `0.56x` | **`2,996` / `0.56x`** (`0.50..0.58`) | Preserved (tighter spread) |
+| **Parent Input / Output (Think)** | `3.46M` / `159.6k` | `4.73M` / `188.0k` | **`4.60M` / `179.9k`** (`78.0k`) | **Input -2.7% / Think -9.2%** |
+| **Parent Tool Calls** | `139` | `151` | **`142`** (`137..150`) | **-6.0%** (within `+3` of `vanilla`) |
+| **Parent Neon Steps (9 PRs)** | `66` (38.6%) | `75` (37.5%) | **`63` (33.3%)** | **-16.0%** |
+| **Consistency Subagent Calls (9 PRs)** | `0` | `6` (`25 steps`) | **`0`** | **-100% eliminated** |
+| **Total Subagent Calls (9 PRs)** | `0` | `17` (`141 steps / 320.0k out`) | **`10`** (`102 steps / 273.3k out`) | **Calls -41.2% / Steps -27.7%** |
+| **Wall Time (s)** | `1,252s` | `2,011s` | **`1,912s`** (`1,882..1,968`) | **-99s (-4.9%)** |
+
+### Mechanical Rollback Gate Output (`node bench/check-regression.mjs` on Track D)
+
+Even with `roots.md` untouched, cutting redundant always-on prose improved prompt signal-to-noise ratio and further reduced Track D `test/src` bloat from **`2.42x` to `2.04x` (`-13.6%` test LOC)**:
+
+| Guardrail / Metric | Pre-Slimming | Slimmed (`v0.2.0`) | Delta / Verdict |
+| :--- | ---: | ---: | :--- |
+| Turn 1 First-Pass Rate | `100.0%` | `100.0%` | `0.0 pt` (**PASS**) |
+| Rework Turns / Run | `0.00` | `0.00` | `0.00` (**PASS**) |
+| Net `test/src` Ratio | `2.42x` | `2.04x` | `-0.38x` (`-15.5%`, **PASS**) |
+| Gross Written LOC / KB | `2,468` / `85.2 KB` | `2,250` / `77.3 KB` | `-8.8%` / `-9.2%` |
+| Parent Input Tokens | `4,823,152` | `4,602,804` | `-4.6%` (Fresh `-11.1%`) |
+| Subagent Calls (Audit / Consistency) | `11` (`11 / 0`) | `10` (`10 / 0`) | `100% Hydrogen` (**PASS**) |
+| Clean-Trial Wall Time | `1,926s` | `1,786s` (`1,719..1,861s`) | `-140s` (`-7.3%`) |
