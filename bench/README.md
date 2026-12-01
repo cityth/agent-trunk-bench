@@ -60,6 +60,9 @@ node bench/check-regression.mjs <baseline-runs.jsonl> <candidate-runs.jsonl>
 **Aggregate the committed 54-PR multi-model JSONL files (`Mean [Min..Max]` + Observed Model Breakdown):**
 ```bash
 node bench/summarize-runs.mjs bench/sonnet-*.jsonl bench/opus-*.jsonl bench/gemini-*.jsonl
+
+# Or aggregate the Antigravity Orchestrator (Neon) N = 3 raw JSONL files (18 PRs):
+node bench/summarize-runs.mjs bench/orchestrator-neon-*.jsonl
 ```
 
 ## 4. Published Results
@@ -67,5 +70,6 @@ node bench/summarize-runs.mjs bench/sonnet-*.jsonl bench/opus-*.jsonl bench/gemi
 - **Step 2 Economy Subtraction Verification (Orchestrator Neon, Sequence v2 & Track D, N = 3 each, 18 PRs)**: [`results-step2-economy-subtraction.ja.md`](./results-step2-economy-subtraction.ja.md)
 - **Track D Step 1 Baseline (Orchestrator Neon, `vanilla` vs. old `agent-trunk`, N = 3, 18 PRs)**: [`results-track-d-orchestrator-old-trunk.ja.md`](./results-track-d-orchestrator-old-trunk.ja.md)
 - **Cross-Model Sequence v2 Report (Claude Sonnet 5.5, Claude Opus 5.5, Gemini 4 Neon — N = 3 each, 54 PRs)**: [`results-v2-cross-model.md`](./results-v2-cross-model.md) ([日本語](./results-v2-cross-model.ja.md))
+- **Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) Sequence v2 Report (N = 3, 18 PRs, actual parent & subagent model routing)**: [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) ([日本語](./results-v2-orchestrator.ja.md))
 - **Antigravity Cloud Live Sequence v2 Report (N = 3, 18 PRs, 6 real pre-commit bugs caught)**: [`results-v2-antigravity-live.md`](./results-v2-antigravity-live.md)
 - **Track A (v1) 4-PR Results**: [`results-antigravity-live.md`](./results-antigravity-live.md)
