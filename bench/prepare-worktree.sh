@@ -48,9 +48,10 @@ case "$PROFILE" in
 esac
 
 case "$SUITE" in
-  sequence-v2|track-d) ;;
+  suite-1|sequence-v2) SUITE="sequence-v2" ;;
+  suite-2|track-d)     SUITE="track-d" ;;
   *)
-    echo "Error: invalid --suite '$SUITE' (expected sequence-v2 or track-d)." >&2
+    echo "Error: invalid --suite '$SUITE' (expected suite-1 / sequence-v2 or suite-2 / track-d)." >&2
     exit 2
     ;;
 esac
@@ -91,15 +92,17 @@ esac
 
 cat <<EOF
 
-Next steps inside $ABS_WT:
-  cd "$ABS_WT" && npm ci
+Next steps:
+  1. Install dependencies once at worktree root:
+       cd "$ABS_WT" && npm ci
+  2. Launch your coding agent inside the suite working directory (IMPORTANT for Suite 2):
+       cd "$TARGET_DIR"
 
-Host isolation checklist (CRITICAL so global ~/.claude or ~/.gemini never contaminates vanilla/heavy):
+Host isolation checklist (CRITICAL to prevent global config leakage or double-loading):
   - Claude Code:
       * vanilla / heavy:  claude --setting-sources project
-      * agent-trunk:      claude   (uses your installed ~/.claude/ agent-trunk trunk & /lamp)
-  - Google Antigravity / Cursor / Copilot:
-      * For vanilla / heavy, temporarily disable or move global agent-trunk rules/skills
-        (or use a clean OS profile / container) so global rules & lamp are NOT loaded.
-      * For agent-trunk, run with your normal agent-trunk global setup enabled.
+      * agent-trunk:      claude   (loads ~/.claude/CLAUDE.md & ~/.claude/skills/lamp)
+  - Antigravity CLI (agy) — reads ALL 8 paths under ~/.gemini/ (including Gemini CLI's ~/.gemini/GEMINI.md & ~/.gemini/skills!):
+      * vanilla / heavy:  use bench/run-bench.sh (auto --isolate-global across all 8 paths)
+      * agent-trunk:      if Gemini CLI (--target gemini) is also installed, pass --clean-gemini-dup so ~/.gemini/GEMINI.md is not double-loaded alongside ~/.gemini/config/rules/*.md
 EOF

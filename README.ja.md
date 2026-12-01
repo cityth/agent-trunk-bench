@@ -82,7 +82,7 @@ agent-trunk-bench/
 
 ---
 
-## 4. クイックスタート（両ベースアプリの動作確認）
+## 4. クイックスタート ＆ `~/.gemini/` 同居衝突の罠（物理隔離）
 
 ```bash
 npm ci
@@ -92,9 +92,12 @@ npm run typecheck && npm run lint && npm test && npm run build
 
 # Suite 2 ベースアプリの検証（track-d/: 新旧システム段階移行）
 npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --prefix track-d test
+
+# 統合 CLI による自動ベンチマーク実行（--dry-run プレビュー）
+bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-dup --dry-run
 ```
 
-グローバル設定を汚染しない隔離 worktree の作成手順や自動計測スクリプトの使い方は **[`bench/README.md`](./bench/README.md)** にまとめています。
+> **実測で判明した重要な隔離トラップ（`~/.gemini/` の 8 パス衝突）**：Antigravity CLI（`agy`）は `~/.gemini/config/{rules/*.md,skills}`（Antigravity 用）だけでなく、**Gemini CLI（`--target gemini`）が書き込む `~/.gemini/{GEMINI.md,AGENTS.md,skills}` まで同時に読み込みます**。同じ PC に両ツールを入れていると、`vanilla` 計測時に `~/.gemini/config/` だけを隠しても設定が漏れ、`agent-trunk` 計測時には常駐ルールが **二重ロード** されてトークン倍増と精度低下を招きます。`bench/run-bench.sh` は全 8 パス退避（`--isolate-global`）と重複退避（`--clean-gemini-dup`）を自動で強制します（全パスの対応表は **[`bench/README.md`](./bench/README.md)** 参照）。
 
 ---
 
@@ -110,10 +113,10 @@ npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --pre
 - **実測② — Suite 2 新旧システム移行 ＆ スリム化前後比較（36 PR）**: [日本語（スリム化前ベースライン）](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [日本語（スリム化前後比較）](./bench/results-step2-economy-subtraction.ja.md) · [English 統合版](./bench/results-step2-economy-subtraction.md)
 - **補足・初期キャリブレーション**: [Antigravity Cloud ライブ計測（18 PR）](./bench/results-v2-antigravity-live.md) · [初期マルチエージェント `heavy` 比較（4 PR）](./bench/results-antigravity-live.md)
 
-### 自動実行ランナー・ログ解析・退行ゲート
-- 隔離プロトコル＆実行ガイド: [`bench/README.md`](./bench/README.md) · 土壌プロファイル定義: [`bench/profiles/`](./bench/profiles/README.md)
-- 自動ベンチ実行: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh)
-- 実モデル比率パーサー・集計・退行チェッカー: [`bench/agy-stream-parser.mjs`](./bench/agy-stream-parser.mjs) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs)
+### 自動実行ランナー・生データ取込・ログ解析・退行ゲート
+- 実験プロトコル・`~/.gemini/` 衝突マトリクス・生 JSONL 台帳: [`bench/README.md`](./bench/README.md) · 土壌プロファイル定義: [`bench/profiles/`](./bench/profiles/README.md)
+- 統合 CLI・各ランナー: [`bench/run-bench.sh`](./bench/run-bench.sh) · [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh)
+- ローカル生 JSONL 取込・パーサー・集計・退行チェッカー: [`bench/import-local-runs.sh`](./bench/import-local-runs.sh) · [`bench/agy-stream-parser.mjs`](./bench/agy-stream-parser.mjs) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs) · [`bench/verify-harness.mjs`](./bench/verify-harness.mjs)
 
 ## ライセンス
 

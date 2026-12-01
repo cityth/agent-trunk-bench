@@ -6,10 +6,10 @@
 # Compatible with macOS Bash 3.2+ under `set -euo pipefail`.
 #
 # Usage:
-#   bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--out-dir DIR] [--isolate-global]
+#   bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--out-dir DIR] [--isolate-global] [--clean-gemini-dup]
 # Example:
 #   bash bench/run-agy-sequence-v2.sh vanilla     gemini-4-neon-high main --trials 3 --isolate-global
-#   bash bench/run-agy-sequence-v2.sh agent-trunk gemini-4-neon-high main --suite track-d --trials 3
+#   bash bench/run-agy-sequence-v2.sh agent-trunk gemini-4-neon-high main --suite track-d --trials 3 --clean-gemini-dup
 set -euo pipefail
 
 PROFILE="${1:-}"
@@ -19,6 +19,7 @@ SUITE="sequence-v2"
 TRIALS=3
 EFFORT=""
 ISOLATE_GLOBAL=0
+CLEAN_GEMINI_DUP=0
 OUT_DIR=""
 
 shift 3 2>/dev/null || shift $# 2>/dev/null || true
@@ -44,6 +45,10 @@ while [ "$#" -gt 0 ]; do
       ISOLATE_GLOBAL=1
       shift
       ;;
+    --clean-gemini-dup)
+      CLEAN_GEMINI_DUP=1
+      shift
+      ;;
     *)
       echo "Unknown option: $1" >&2
       exit 2
@@ -54,15 +59,16 @@ done
 case "$PROFILE" in
   vanilla|heavy|agent-trunk) ;;
   *)
-    echo "Usage: bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--out-dir DIR] [--isolate-global]" >&2
+    echo "Usage: bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--out-dir DIR] [--isolate-global] [--clean-gemini-dup]" >&2
     exit 2
     ;;
 esac
 
 case "$SUITE" in
-  sequence-v2|track-d) ;;
+  suite-1|sequence-v2) SUITE="sequence-v2" ;;
+  suite-2|track-d)     SUITE="track-d" ;;
   *)
-    echo "Error: invalid --suite '$SUITE' (expected sequence-v2 or track-d)." >&2
+    echo "Error: invalid --suite '$SUITE' (expected suite-1 / sequence-v2 or suite-2 / track-d)." >&2
     exit 2
     ;;
 esac
@@ -151,8 +157,27 @@ else
     echo "Install it first: bash ~/agent-trunk/install.sh --target antigravity [--extra-dir ~/agent-trunk-private]" >&2
     exit 1
   fi
-  if [ -e "$GEMINI_DIR/GEMINI.md" ] || [ -e "$GEMINI_DIR/skills" ]; then
-    echo "[bench] NOTE: ~/.gemini/GEMINI.md or ~/.gemini/skills also exist (e.g. from --target gemini); agy CLI loads both ~/.gemini/ and ~/.gemini/config/, which may add duplicate prompt tokens." >&2
+  found_dups=()
+  for rel in AGENTS.md GEMINI.md skills; do
+    p="$GEMINI_DIR/$rel"
+    if [ -e "$p" ] || [ -L "$p" ]; then
+      found_dups+=("$rel")
+    fi
+  done
+  if [ "${#found_dups[@]}" -gt 0 ]; then
+    if [ "$CLEAN_GEMINI_DUP" -eq 1 ]; then
+      ISOLATION_BAK="$GEMINI_DIR/.bench-dup-bak-$(date +%Y%m%d-%H%M%S)-$$"
+      mkdir -p "$ISOLATION_BAK"
+      trap restore_global_config EXIT INT TERM HUP
+      for rel in "${found_dups[@]}"; do
+        mkdir -p "$(dirname "$ISOLATION_BAK/$rel")"
+        mv "$GEMINI_DIR/$rel" "$ISOLATION_BAK/$rel"
+        ISOLATED_RELS+=("$rel")
+      done
+      echo "[bench] Deduplicated ~/.gemini root paths (${ISOLATED_RELS[*]}) -> $ISOLATION_BAK (auto-restored on exit)." >&2
+    else
+      echo "[bench] NOTE: ~/.gemini/{${found_dups[*]}} also exist (e.g. from --target gemini); agy CLI loads both ~/.gemini/ and ~/.gemini/config/. Pass --clean-gemini-dup to avoid double-loading." >&2
+    fi
   fi
   if ! grep -q "Testing Discipline" "$AGY_CFG_DIR/rules/roots.md" 2>/dev/null; then
     echo "[bench] WARNING: ~/.gemini/config/rules/roots.md does not contain 'Testing Discipline' yet." >&2

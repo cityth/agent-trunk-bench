@@ -82,7 +82,7 @@ Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestr
 
 ---
 
-## 4. Quickstart (Verify Both Base Applications)
+## 4. Quickstart & Global-Config Isolation (`~/.gemini/` Collision Trap)
 
 ```bash
 npm ci
@@ -92,9 +92,12 @@ npm run typecheck && npm run lint && npm test && npm run build
 
 # Verify Suite 2 base app (track-d/: Legacy/New System Migration)
 npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --prefix track-d test
+
+# Run automated benchmarks via the unified entry point (dry-run preview)
+bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-dup --dry-run
 ```
 
-For isolated worktree creation (`--isolate-global`, `--setting-sources project`) and automated `N = 3` runner commands, see **[`bench/README.md`](./bench/README.md)**.
+> **Critical Isolation Finding (`~/.gemini/` Path Collision)**: Antigravity CLI (`agy`) loads **both** `~/.gemini/{GEMINI.md,AGENTS.md,skills}` (used by Gemini CLI `--target gemini`) **and** `~/.gemini/config/{rules/*.md,skills}` (used by Antigravity `--target antigravity`). Having both tools installed on one machine silently contaminates `vanilla` baselines if only `~/.gemini/config/` is hidden, and **double-loads** always-on rules during `agent-trunk` runs. `bench/run-bench.sh` enforces full 8-path isolation (`--isolate-global`) and deduplication (`--clean-gemini-dup`); see **[`bench/README.md`](./bench/README.md)** for the full path matrix.
 
 ---
 
@@ -111,9 +114,9 @@ For isolated worktree creation (`--isolate-global`, `--setting-sources project`)
 - **Supplementary / Calibration**: [Antigravity Cloud Live (Suite 1, 18 PRs)](./bench/results-v2-antigravity-live.md) · [Early Swarm Calibration (4 PRs)](./bench/results-antigravity-live.md)
 
 ### Runners, Parsers & Regression Gates
-- Isolation protocol & CLI guide: [`bench/README.md`](./bench/README.md) · Soil profiles: [`bench/profiles/`](./bench/profiles/README.md)
-- Automated runners: [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh)
-- Log parsers & rollback gate: [`bench/agy-stream-parser.mjs`](./bench/agy-stream-parser.mjs) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs)
+- Experimental protocol, `~/.gemini/` collision matrix & data inventory: [`bench/README.md`](./bench/README.md) · Soil profiles: [`bench/profiles/`](./bench/profiles/README.md)
+- Unified CLI & runners: [`bench/run-bench.sh`](./bench/run-bench.sh) · [`bench/run-claude-sequence-v2.sh`](./bench/run-claude-sequence-v2.sh) · [`bench/run-agy-sequence-v2.sh`](./bench/run-agy-sequence-v2.sh) · [`bench/run-agy-orchestrator-bench.sh`](./bench/run-agy-orchestrator-bench.sh)
+- Raw JSONL importer, parsers & rollback gate: [`bench/import-local-runs.sh`](./bench/import-local-runs.sh) · [`bench/agy-stream-parser.mjs`](./bench/agy-stream-parser.mjs) · [`bench/summarize-runs.mjs`](./bench/summarize-runs.mjs) · [`bench/check-regression.mjs`](./bench/check-regression.mjs) · [`bench/verify-harness.mjs`](./bench/verify-harness.mjs)
 
 ## License
 

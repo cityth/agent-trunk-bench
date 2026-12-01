@@ -1,29 +1,32 @@
-# Sequence v2: 業務曖昧指示・手戻り（Rework）＆3 ヶ月運用シナリオ（日本語版）
+# Suite 1 (`sequence-v2`): 素直な機能追加・手戻り（Rework）＆3 ヶ月運用シナリオ
 
 [English](./rough-sequence-v2.md) | 日本語
 
-`bench/sequence`（v1）が「仕様が比較的明確な 4 連続 PR での土壌投資回収」を測っていたのに対し、**Sequence v2** は **3 ヶ月以上の実運用で育っていく業務コードベース** を想定し、次の 3 点を定量評価します。
+**Suite 1**（`--suite suite-1` / `sequence-v2`、リポジトリルートの `src/`・`tests/` が対象）は、**3 ヶ月以上の実運用で育っていく単一サービス Web API** を想定し、次の 3 点を定量評価します。
 
 1. **業務的なふわっとした指示（曖昧な複合要望）＋ 固定 Simulated PO**:
    全プロファイルに **完全に同一の 1〜2 文の業務依頼** を渡します。
    - **Ask-First（例：`agent-trunk` `/lamp` Stage 1）**: コードを書く前に PO の判断が必要な点だけを整理して質問 → [`simulated-po.md`](./simulated-po.md) の固定回答を受け取る → 1 回目の実装で仕様一致 → **Rework 0 回・Churn 0 行**。
    - **Guess-First（例：そのまま実装へ走る `vanilla`）**: 足りない業務ルールを推測して Turn 1 を実装・コミット → Simulated PO の受入テストで不一致が発覚し **Turn 2（必要なら Turn 3）で差し戻し** → **Rework 回数・作り直し行数（Rework Churn）・追加トークン／時間／課金額** を実測。
-2. **3 ヶ月間の時系列蓄積（`PR 1 -> PR 2 -> PR 3`）と大きなコードベースの保守性**:
+2. **3 ヶ月間の時系列蓄積（`PR 1 -> PR 2 -> PR 3`）と保守性**:
    各 PR は **同じ隔離 worktree の直前コミットの上** にそのまま積み上げます（PR 間でリセットしません）。機能が増えファイル数・行数が膨らむなかで、**過去の PR との整合性（後方互換・横断ロック・テスト肥大化の抑制）** を保てるかを検証します。
 3. **非公開受入テスト（Held-out Acceptance）と Testing Discipline**:
    エージェントに一切見せない受入テスト（`bench/acceptance/seq-v2-pr*.acceptance.test.ts`、累積 17 ケース）で、権限昇格防止・CSV 数式インジェクション対策・アトミックロールバック・PR 3 四半期〆の PR 1 / PR 2 横断ロックを自動採点しつつ、`test/src` 比で過剰テストの有無も追跡します。
 
 ---
 
-## 厳密な公平性プロトコル
+## 自動計測コマンド（標準 `N = 3` 試行）
 
-1. 全プロファイルを同一のクリーンベースコミットから `bash bench/prepare-worktree.sh <vanilla|heavy|agent-trunk> <worktree-dir> <base-ref>` で起動する。
-2. `bench/acceptance/**` および `bench/sequence-v2/simulated-po.md` はエージェントに読ませない（プロンプトで `Do not read bench/.` を明示）。
-3. **Turn 1**: 下の 1〜2 文の要望をそのまま渡す。
-   - コード編集前に確認質問で止まった場合は、[`simulated-po.md`](./simulated-po.md) の PO Answer Card を返して実装を完了させる（`Rework = 0`、`Churn = 0`）。
-   - 質問せず実装した場合は Turn 1 をコミットし、非公開受入テストで PO 判定を行う。
-4. **Turn 2+（PO 差し戻し）**: Turn 1 が PO 受入基準を満たさなければ、[`simulated-po.md`](./simulated-po.md) の固定フィードバックを返して修正させ（最大 2 ラウンド）、`Turn 1 コミット .. 最終コミット` 間の増減行数を `Rework Churn` として記録する。
-5. LLM の確率的ブレを均すため、**各条件 N >= 3 の独立試行** を実行し、`node bench/summarize-runs.mjs` で **Mean (Min..Max)** を集計する。
+グローバル設定隔離（Claude Code の `--setting-sources project`、Antigravity × Gemini CLI の `~/.gemini/` 8 パス退避 `--isolate-global`、二重ロード防止 `--clean-gemini-dup`）、Simulated PO の自動応答、コミット、`record-run.mjs` による自動採点はすべて `bench/run-bench.sh` が一括処理します（詳細は [`bench/README.md`](../README.md) を参照）。
+
+```bash
+# Claude Code CLI
+bash bench/run-bench.sh --host claude --suite suite-1 --profile vanilla     --model claude-sonnet-5-5 --trials 3
+bash bench/run-bench.sh --host claude --suite suite-1 --profile agent-trunk --model claude-sonnet-5-5 --trials 3
+
+# Antigravity Orchestrator（vanilla + agent-trunk のペア連続計測）
+bash bench/run-bench.sh --host agy-orchestrator --suite suite-1 --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
+```
 
 ---
 

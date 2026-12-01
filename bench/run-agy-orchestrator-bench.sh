@@ -98,9 +98,10 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$SUITE" in
-  sequence-v2|track-d) ;;
+  suite-1|sequence-v2) SUITE="sequence-v2" ;;
+  suite-2|track-d)     SUITE="track-d" ;;
   *)
-    echo "Error: invalid --suite '$SUITE' (expected sequence-v2 or track-d)." >&2
+    echo "Error: invalid --suite '$SUITE' (expected suite-1 / sequence-v2 or suite-2 / track-d)." >&2
     exit 2
     ;;
 esac
@@ -216,7 +217,7 @@ restore_gemini_dup() {
 
 if [ "$CLEAN_GEMINI_DUP" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
   found_dup=()
-  for rel in GEMINI.md skills; do
+  for rel in AGENTS.md GEMINI.md skills; do
     if [ -e "$HOME/.gemini/$rel" ] || [ -L "$HOME/.gemini/$rel" ]; then
       found_dup+=("$rel")
     fi
@@ -255,6 +256,8 @@ for model in "${MODELS_TO_RUN[@]}"; do
     fi
     if [ "$profile" != "agent-trunk" ]; then
       cmd+=(--isolate-global)
+    elif [ "$CLEAN_GEMINI_DUP" -eq 1 ]; then
+      cmd+=(--clean-gemini-dup)
     fi
 
     echo ""

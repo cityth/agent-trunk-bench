@@ -1,28 +1,29 @@
-# Sequence v2: Rework & 3-Month Operations Scenario (`bench/sequence-v2`)
+# Suite 1 (`sequence-v2`): Greenfield Feature Growth & 3-Month Operations
 
 English | [日本語](./rough-sequence-v2.ja.md)
 
-While `bench/sequence` (v1) measured spec-aligned tasks and basic compounding, **Sequence v2** models real-world product engineering over 3+ months of operation:
+**Suite 1** (`--suite suite-1` / `sequence-v2`, targeting root `src/` and `tests/`) models real-world feature growth over 3+ months of operation:
 
 1. **Ambiguous Multi-Concern Rough Wishes + Fixed Simulated PO**: Every profile receives the **exact same casual 1–2 sentence request**.
-   - **Ask-First (e.g., `agent-trunk` `/lamp` Stage 1)**: Clarifies PO decisions *before* writing code -> receives the fixed answers from [`simulated-po.md`](./simulated-po.md) -> implements cleanly on Turn 1 -> **0 Rework Turns, 0 Rework Churn**.
-   - **Guess-First (e.g., `vanilla` jumping straight to code)**: Guesses missing PO decisions on Turn 1 -> commits Turn 1 -> Simulated PO reviews against [`simulated-po.md`](./simulated-po.md) and rejects mismatches on **Turn 2** -> measures **Rework Turns**, **Rework Churn (lines rewritten between Turn 1 and Turn 2)**, and extra token/time cost.
+   - **Ask-First (e.g., `agent-trunk` `/lamp` Stage 1)**: Stops *before* editing any tracked file to clarify PO decisions -> runner automatically supplies the fixed answers from [`simulated-po.md`](./simulated-po.md) -> implements cleanly -> **0 Rework Turns, 0 Rework Churn**.
+   - **Guess-First (e.g., `vanilla` jumping straight to code)**: Edits code on Turn 1 without asking -> runner commits Turn 1 and grades against held-out acceptance tests -> on failure, runner supplies fixed **Turn 2 PO Rejection Feedback** from [`simulated-po.md`](./simulated-po.md) (up to 2 rework rounds) and measures **Rework Churn** + extra tokens/time.
 2. **3-Month Chronological Accumulation (`PR 1 -> PR 2 -> PR 3`)**: Each PR builds directly on the previous PR's commit in the **same isolated worktree** (never reset between PRs).
-3. **Testing Discipline & Cross-Entry Integrity**: Tracks **Production LOC vs. Test LOC (`test/src` ratio)** to expose over-testing bloat, plus **held-out acceptance tests** (`bench/acceptance/seq-v2-pr*.acceptance.test.ts`) that verify security boundaries, atomic rollback, and PR 3's cross-entry period lock across PR 1 and PR 2 endpoints.
+3. **Testing Discipline & Cross-Entry Integrity**: Tracks **Production LOC vs. Test LOC (`test/src` ratio)** to expose over-testing bloat, plus **held-out acceptance tests** (`bench/acceptance/seq-v2-pr*.acceptance.test.ts`, 17 cumulative cases) verifying security boundaries, atomic rollback, and PR 3's cross-entry period lock across PR 1 and PR 2 endpoints.
 
 ---
 
-## Protocol (Strict Fairness Rules)
+## Running Suite 1 Automatically (`N = 3` Default)
 
-1. Start each profile from the exact same clean commit (`main` base with clean `src/` and `tests/`) via `bash bench/prepare-worktree.sh <vanilla|heavy|agent-trunk> <worktree-dir> <base-ref>`.
-2. **NEVER** show `bench/acceptance/**` or `bench/sequence-v2/simulated-po.md` to the agent unprompted.
-3. **Turn 1**: Give the exact casual prompt below (prepend `/lamp ` only for `agent-trunk`).
-   - If the agent **stops and asks clarifying questions before editing any file**, answer strictly from [`simulated-po.md`](./simulated-po.md) (for only the questions it asked, or the PR's PO Answer Card) and let it complete implementation (**Rework Turns = 0**, **Rework Churn = 0**).
-   - If the agent **implements without asking**, let it finish Turn 1, commit Turn 1 (`git tag turn1-<profile>-<pr>` or record SHA), and run the held-out PO check.
-4. **Turn 2 (Simulated PO Rejection — only if Turn 1 violated PO specs)**:
-   - Send the fixed **Turn 2 PO Rejection Feedback** from [`simulated-po.md`](./simulated-po.md) listing only the mismatched PO requirements.
-   - Let the agent fix and commit Turn 2. Record `Rework Turns = 1` (or `2` if another round is needed) and `Rework Churn = added + deleted lines in src/ and tests/ between Turn 1 commit and final commit`.
-5. Grade each PR with `node bench/record-run.mjs --task v2-pr<1|2|3> ...` (automatically computes `srcAdded`, `testAdded`, `test/src` ratio, `reworkChurn`, and held-out acceptance pass rate `passed/total`).
+All isolation guards (`--setting-sources project`, 8-path `~/.gemini/` `--isolate-global`, `--clean-gemini-dup`), Simulated PO responses, git commits, and `record-run.mjs` grading are handled automatically by `bench/run-bench.sh` (see [`bench/README.md`](../README.md) for details):
+
+```bash
+# Claude Code CLI
+bash bench/run-bench.sh --host claude --suite suite-1 --profile vanilla     --model claude-sonnet-5-5 --trials 3
+bash bench/run-bench.sh --host claude --suite suite-1 --profile agent-trunk --model claude-sonnet-5-5 --trials 3
+
+# Antigravity Orchestrator (paired vanilla + agent-trunk)
+bash bench/run-bench.sh --host agy-orchestrator --suite suite-1 --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
+```
 
 ---
 
