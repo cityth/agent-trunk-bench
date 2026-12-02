@@ -31,7 +31,7 @@ All PRs were graded against the frozen `packages/public-contract` check and held
 | Metric (3-PR Cumulative Mean, `N = 3`) | `vanilla` (Orchestrator) | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed)** | Slimmed vs. `vanilla` |
 | :--- | :---: | :---: | :---: | :---: |
 | **Ask-First Rate (All 9 PRs)** | `3/9` (**`33.3%`**: PR1 3/3, PR2 **0/3**, PR3 **0/3**) | `9/9` (`100.0%`) | **`9/9` (`100.0%`)** | **+66.7 pt** |
-| **Turn 1 First-Pass Rate** | `92.3%` (`24/26`) | `100.0%` (`26/26`) | **`100.0%`** (`26/26`) | **+7.7 pt (0 rejections)** |
+| **Turn 1 First-Pass (PRs / Cases)** | **`3/9 PR`** (`92.3%`: `24/26` cases) | `9/9 PR` (`100.0%`: `26/26`) | **`9/9 PR` (`100.0%`: `26/26`)** | **+6 PRs (0 rejections)** |
 | **Rework Turns / Churn** | `2.00` / `815 LOC` | `0.00` / `0 LOC` | **`0.00` / `0 LOC`** | **-100%** |
 | **Gross Written LOC** | `3,784` (`3,536..4,011`) | `2,468` (`2,340..2,587`) | **`2,250`** (`2,036..2,413`) | **-40.5%** |
 | **Gross Written KB** | `130.3 KB` (`122.3..136.3`) | `85.2 KB` (`79.5..88.4`) | **`77.3 KB`** (`71.7..83.1`) | **-40.7%** |
@@ -45,7 +45,7 @@ All PRs were graded against the frozen `packages/public-contract` check and held
 *\*One pre-slimming trial per profile experienced laptop sleep / rate-limit wait; hardware-independent primary metrics (tokens, LOC, churn, steps, tools) include all 3 trials, and clean-trial wall times are reported alongside.*
 
 ### Key Phenomenon: PR 2+ Complacency Collapse
-- **`vanilla` asked questions on 3/3 PR 1 runs (unfamiliar repo), then dropped to 0/6 on PR 2 and PR 3** once the codebase felt familiar — guessing business rules and triggering PO rejection on **every single PR 2 and PR 3 across all 3 trials** (`2.00` reworks/run, `815` LOC churn, and test bloat spiking up to **`14.61x`** [`+80` src / `+1,169` test] in T2 PR 3).
+- **`vanilla` asked questions on 3/3 PR 1 runs (unfamiliar repo), then dropped to 0/6 on PR 2 and PR 3** once the codebase felt familiar. Even though `24/26` (`92.3%`) of held-out test cases passed on Turn 1, missing just 1 critical boundary rule per PR caused PO rejection on **every single PR 2 and PR 3 across all 3 trials** (`3/9` first-pass PRs, `2.00` reworks/run, `815` LOC churn, and test bloat spiking up to **`14.61x`** [`+80` src / `+1,169` test] in T2 PR 3, with all agent-written tests passing green).
 - **`agent-trunk` maintained 9/9 (100%) Ask-First and 0 rework**, while its 100%-Hydrogen Sealed Independent Auditor caught subtle pre-commit defects in R1 (2/9 PRs pre-slimming, 1/9 post-slimming) and closed them via lightweight R2 Delta Re-checks (`4–17` steps).
 
 ---
@@ -60,13 +60,13 @@ All PRs were graded against the frozen `packages/public-contract` check and held
 
 | Metric (3-PR Cumulative Mean) | `vanilla` | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed)** | Pre -> Post Delta |
 | :--- | :---: | :---: | :---: | :---: |
-| **Turn 1 Pass / Rework** | `94.3%` / `0.33` | `100.0%` / `0.00` | **`100.0%` / `0.00`** | Preserved |
+| **Turn 1 Pass (PRs / Cases) / Rework** | `8/9 PR` (`94.3%`) / `0.33` | `9/9 PR` (`100%`) / `0.00` | **`9/9 PR` (`100%`) / `0.00`** | Preserved |
 | **Gross LOC / `test/src`** | `3,758` / `0.84x` | `3,026` / `0.56x` | **`2,996` / `0.56x`** (`0.50..0.58`) | Preserved (tighter spread) |
 | **Parent Input / Output (Think)** | `3.46M` / `159.6k` | `4.73M` / `188.0k` | **`4.60M` / `179.9k`** (`78.0k`) | **Input -2.7% / Think -9.2%** |
 | **Parent Tool Calls** | `139` | `151` | **`142`** (`137..150`) | **-6.0%** (within `+3` of `vanilla`) |
 | **Parent Neon Steps (9 PRs)** | `66` (38.6%) | `75` (37.5%) | **`63` (33.3%)** | **-16.0%** |
 | **Consistency Subagent Calls (9 PRs)** | `0` | `6` (`25 steps`) | **`0`** | **-100% eliminated** |
-| **Total Subagent Calls (9 PRs)** | `0` | `17` (`141 steps / 320.0k out`) | **`10`** (`102 steps / 273.3k out`) | **Calls -41.2% / Steps -27.7%** |
+| **Audit Subagent Runs (9 PRs)** | `0` | `17` (`141 steps / 320.0k out`) | **`10`** (`102 steps / 273.3k out`) | **Runs -41.2% / Steps -27.7%** |
 | **Wall Time (s)** | `1,252s` | `2,011s` | **`1,912s`** (`1,882..1,968`) | **-99s (-4.9%)** |
 
 ### Mechanical Rollback Gate Output (`node bench/check-regression.mjs` on Suite 2)
@@ -82,3 +82,12 @@ Even with `roots.md` untouched, cutting redundant always-on prose improved promp
 | Parent Input Tokens | `4,823,152` | `4,602,804` | `-4.6%` (Fresh `-11.1%`) |
 | Subagent Calls (Audit / Consistency) | `11` (`11 / 0`) | `10` (`10 / 0`) | `100% Hydrogen` (**PASS**) |
 | Clean-Trial Wall Time | `1,926s` | `1,786s` (`1,719..1,861s`) | `-140s` (`-7.3%`) |
+
+---
+
+## 4. Practical Takeaway: When `vanilla` Is Enough vs. Resolving Unknowns & Verifying with Evidence
+
+`agent-trunk` is not a magic silver bullet for every problem, and Suite 1 vs. Suite 2 makes the trade-off explicit:
+
+- **For simple CRUD or isolated single-file tweaks, `vanilla` is plenty**: Modern host routers already ask clarifying questions ~89% of the time on clean codebases and finish faster without audit overhead (`1,252s` vs. `1,912s`).
+- **Once complexity rises (frozen contracts, legacy migrations, multi-PR state), resolve every unknown up front and verify with hard evidence**: Most day-to-day engineering lives in constrained codebases where "92% of tests passing + green self-written tests" still hides ship-blocking boundary bugs (`3/9` first-pass PRs in `vanilla`). Instead of multi-agent roleplay chatter (which bloated PR 1 by `7.4x` in early swarm calibration), enforcing three hard evidence gates—**(1) resolving unknowns with a human before coding**, **(2) unmodified 0-token type/lint/test logs**, and **(3) a zero-context diff audit requiring a 1-line concrete counterexample (`Proof`)** (allowing 100%-Hydrogen auditors to catch Neon-authored bugs)—reliably covers the vast majority of everyday maintenance changes.

@@ -80,6 +80,11 @@ Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestr
 | **Suite 2** *(Legacy Migration)* | `vanilla` | 3/9 (**33.3%**) | **3/9 PR** (92.3%: 24/26) | 2.00 (815 LOC) | 3,784 | `3.96x` *(max 14.6x)* | 6.25M | 2,957s |
 | **Suite 2** *(Legacy Migration)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **9/9 PR (100%: 26/26)** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
 
+> **Practical Rule of Thumb — Not a Silver Bullet, Just Reliable Coverage Where It Counts**:
+> `agent-trunk` isn't meant to be a "magic universal cure-all," nor do you need it for every trivial edit:
+> - **Simple CRUD / isolated tweaks**: `vanilla` is already fast and capable (`1,252s`, `8/9` spontaneous Ask-First)—no extra harness needed.
+> - **Everyday multi-PR / legacy-constrained work (the majority of real production changes)**: Once complexity rises even slightly, repo familiarity breeds complacency on PR 2+ (`0/6` questions; `3/9` first-pass PRs despite `92.3%` of test items passing). Mechanically resolving every unknown *before* writing code—and checking diffs with concrete counterexamples (`Proof`) rather than agent-to-agent chatter—covers the vast majority of day-to-day maintenance traps while cutting wall time (`-39.6%`) and test bloat (`-48.9%`).
+
 ---
 
 ## 4. Quickstart & Global-Config Isolation (`~/.gemini/` Collision Trap)
