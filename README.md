@@ -73,12 +73,12 @@ Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestr
 3. **Suite 2 (Legacy Migration — "PR 2+ Complacency Collapse")**: `vanilla` asked questions on **3/3 PR 1 runs (unfamiliar repo), then dropped to 0/6 on PR 2 & PR 3** once the codebase felt familiar, failing acceptance on every subsequent PR (`2.00` reworks/run, test bloat spiking up to `14.61x`). Slimmed `agent-trunk` held **9/9 Ask-First and 0 rework**, reversing every metric (**`-40.5%` gross LOC, `-48.9%` test LOC, `-26.3%` input tokens, `-39.6%` clean wall time**).
 4. **Harness Slimming Improved SNR**: Removing the separate `consistency` subagent and trimming ~20% of redundant always-on prose kept **100% Turn-1 pass** and cut Suite 2 test bloat another **13.6% (`2.42x -> 2.04x`)** without changing a single word of `roots.md`.
 
-| Suite (`N = 3` Mean Across 3 PRs) | Profile | Ask-First | Turn-1 Pass | Rework / Run | Gross LOC | Net `test/src` | Parent Input | Wall Time (Clean) |
+| Suite (`N = 3` Mean Across 3 PRs) | Profile | Ask-First | Turn-1 Pass (PRs / Cases) | Rework / Run | Gross LOC | Net `test/src` | Parent Input | Wall Time (Clean) |
 | :--- | :--- | :---: | :---: | :---: | ---: | :---: | ---: | ---: |
-| **Suite 1** *(Greenfield CRUD)* | `vanilla` | 8/9 (88.9%) | 94.3% | 0.33 (380 LOC) | 3,758 | `0.84x` | **3.46M** | **1,252s** |
-| **Suite 1** *(Greenfield CRUD)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,996** (-20.3%) | **`0.56x`** (-33.9% test) | 4.60M | 1,912s *(~200s/PR audit)* |
-| **Suite 2** *(Legacy Migration)* | `vanilla` | 3/9 (**33.3%**) | 92.3% | 2.00 (815 LOC) | 3,784 | `3.96x` *(max 14.6x)* | 6.25M | 2,957s |
-| **Suite 2** *(Legacy Migration)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **100.0%** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
+| **Suite 1** *(Greenfield CRUD)* | `vanilla` | 8/9 (88.9%) | 8/9 PR (94.3%) | 0.33 (380 LOC) | 3,758 | `0.84x` | **3.46M** | **1,252s** |
+| **Suite 1** *(Greenfield CRUD)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **9/9 PR (100%)** | **0.00** | **2,996** (-20.3%) | **`0.56x`** (-33.9% test) | 4.60M | 1,912s *(~200s/PR audit)* |
+| **Suite 2** *(Legacy Migration)* | `vanilla` | 3/9 (**33.3%**) | **3/9 PR** (92.3%: 24/26) | 2.00 (815 LOC) | 3,784 | `3.96x` *(max 14.6x)* | 6.25M | 2,957s |
+| **Suite 2** *(Legacy Migration)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **9/9 PR (100%: 26/26)** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
 
 ---
 

@@ -88,15 +88,17 @@ bash bench/prepare-worktree.sh agent-trunk ../wt-suite2 main --suite suite-2
 ### Log Analysis & Mechanical Rollback Gate
 
 ```bash
-# Aggregate Mean [Min..Max] + Observed Model Routing Breakdown from JSONL files
+# Aggregate Mean [Min..Max] + Observed Model Routing Breakdown per suite & stage
 node bench/summarize-runs.mjs bench/sonnet-*.jsonl bench/opus-*.jsonl bench/gemini-*.jsonl
-node bench/summarize-runs.mjs bench/orchestrator-neon-*.jsonl
+node bench/summarize-runs.mjs bench/orchestrator-neon-vanilla.jsonl bench/orchestrator-neon-v2-slimmed.jsonl
+node bench/summarize-runs.mjs bench/orchestrator-neon-track-d-vanilla.jsonl bench/orchestrator-neon-track-d-slimmed.jsonl
 
 # Inspect per-step Neon vs. Hydrogen handoffs & subagent dispatches from raw agy stream logs
 node bench/agy-stream-parser.mjs /tmp/bench-*-orchestrator-*/agent-trunk-*/streams/*.ndjson
 
 # Mechanical Rollback Gate (exits 1 if Turn-1 pass, rework, test/src ratio, or audit dispatches regress)
-node bench/check-regression.mjs <baseline-runs.jsonl> <candidate-runs.jsonl>
+node bench/check-regression.mjs bench/orchestrator-neon-agent-trunk.jsonl bench/orchestrator-neon-v2-slimmed.jsonl
+node bench/check-regression.mjs bench/orchestrator-neon-track-d-pre-slimming.jsonl bench/orchestrator-neon-track-d-slimmed.jsonl
 
 # Harness CLI & isolation guard regression sensor
 node bench/verify-harness.mjs
@@ -104,17 +106,16 @@ node bench/verify-harness.mjs
 
 ---
 
-## 4. Raw JSONL Data Inventory & Importing Local MacBook Runs
+## 4. Raw JSONL Data Inventory & Importing Local Runs
 
 | Study / Dataset | Committed JSONL Files in `bench/` | Status |
 | :--- | :--- | :--- |
 | **Study 1 — 3 Frontier Models on Suite 1 (54 PRs)** | `sonnet-{vanilla,trunk}.jsonl`, `opus-{vanilla,trunk}.jsonl`, `gemini-{vanilla,agent-trunk}.jsonl` | Committed |
 | **Antigravity Cloud Live on Suite 1 (18 PRs)** | `runs-v2-antigravity.jsonl` | Committed |
 | **Study 2 — Orchestrator on Suite 1 Pre-Slimming (18 PRs)** | `orchestrator-neon-{vanilla,agent-trunk}.jsonl` | Committed |
-| **Study 2 — Suite 2 (`track-d`) & Slimmed Runs (36 PRs)** | `orchestrator-neon-track-d-{vanilla,pre-slimming,slimmed}.jsonl`, `orchestrator-neon-v2-slimmed.jsonl` | Import from benchmark Mac via `bash bench/import-local-runs.sh` (per-PR rows already in Markdown reports) |
+| **Study 2 — Suite 2 (`track-d`) & Slimmed Runs (36 PRs)** | `orchestrator-neon-track-d-{vanilla,pre-slimming,slimmed}.jsonl`, `orchestrator-neon-v2-slimmed.jsonl` | Committed |
 
-On the machine where `/tmp/bench-*` logs were recorded, run:
+To import new `/tmp/bench-*` runs from a local machine (validating JSON schema & path cleanliness and running `check-regression.mjs` automatically):
 ```bash
 bash bench/import-local-runs.sh
 ```
-This validates JSON schema & path cleanliness, writes the 4 canonical `bench/orchestrator-neon-*.jsonl` files above, and runs `check-regression.mjs` end-to-end.
