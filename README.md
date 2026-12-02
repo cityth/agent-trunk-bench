@@ -12,8 +12,8 @@ Why two suites? Because an agent that looks great on a clean 400-line CRUD app c
 
 ```text
 agent-trunk-bench/
-├── src/ , tests/ , docs/api.md   # Suite 1 app: Single-service Expense HTTP API (--suite sequence-v2)
-├── track-d/                      # Suite 2 app: Multi-package Legacy/New System Migration (--suite track-d)
+├── src/ , tests/ , docs/api.md   # Suite 1 app: Single-service Expense HTTP API (--suite suite-1)
+├── track-d/                      # Suite 2 app: Multi-package Legacy/New System Migration (--suite suite-2)
 │   ├── apps/{api,worker}/        #   API server & webhook/reconciliation worker
 │   ├── packages/public-contract/ #   100% FROZEN frontend contract (any diff = instant FAIL)
 │   ├── packages/{legacy-provider,new-provider,user-db}/
@@ -24,16 +24,15 @@ agent-trunk-bench/
 
 | Suite (`--suite` CLI flag) | Target Codebase & Scenario (3 Sequential PRs) | What It Stress-Tests |
 | :--- | :--- | :--- |
-| **Suite 1: Greenfield Feature Growth**<br>(`sequence-v2`, root `src/`) | Add (1) approvals & monthly department budgets, (2) CSV import/export, and (3) quarterly period close to a clean single-service TypeScript API. | Whether the agent asks 2–3 ambiguous business rules up front instead of guessing, and avoids `test/src` bloat or cross-endpoint regressions. |
-| **Suite 2: Legacy System Migration**<br>(`track-d`, `track-d/`) | Migrate a backend from a legacy system to a new system while **split contract records** remain in both systems (common in insurance/finance) and `packages/public-contract` is **100% frozen**: (1) AM 5:00 cutover, (2) grandfathered multi-contract hybrid routing + fail-closed partial outage, (3) dual-system webhooks & daily reconciliation. | **Mid-project discipline ("PR 2+ complacency")**: whether the agent keeps verifying specs on PR 2 & PR 3 *after* getting familiar with the repository on PR 1. |
+| **Suite 1: Greenfield Feature Growth**<br>(`--suite suite-1`, root `src/`) | Add (1) approvals & monthly department budgets, (2) CSV import/export, and (3) quarterly period close to a clean single-service TypeScript API. | Whether the agent asks 2–3 ambiguous business rules up front instead of guessing, and avoids `test/src` bloat or cross-endpoint regressions. |
+| **Suite 2: Legacy System Migration**<br>(`--suite suite-2`, `track-d/`) | Migrate a backend from a legacy system to a new system while **split contract records** remain in both systems (common in insurance/finance) and `packages/public-contract` is **100% frozen**: (1) AM 5:00 cutover, (2) grandfathered multi-contract hybrid routing + fail-closed partial outage, (3) dual-system webhooks & daily reconciliation. | **Mid-project discipline ("PR 2+ complacency")**: whether the agent keeps verifying specs on PR 2 & PR 3 *after* getting familiar with the repository on PR 1. |
 
 <details>
-<summary><strong>Why is the CLI flag named <code>sequence-v2</code>, and where are earlier calibration tracks (<code>heavy</code> swarm, single-task)?</strong></summary>
+<summary><strong>Historical folder names (<code>sequence-v2</code>, <code>track-d</code>) &amp; early swarm calibration (<code>heavy</code>)</strong></summary>
 
-During initial harness design, we ran two calibration tracks before locking the two main `N = 3` suites above:
 - **Early Swarm Calibration (`bench/sequence/` — 4-PR prototype)**: Tested `vanilla` vs. an always-on 4-subagent swarm (`heavy`) vs. `agent-trunk`. Because `heavy` burned >21 min and `+1,656` LOC on PR 1 alone (7.4x bloat), main multi-trial benchmarks focus on `vanilla` vs. lightweight `agent-trunk` (`Single × economy`). Report: [`bench/results-antigravity-live.md`](./bench/results-antigravity-live.md).
 - **Spec-Locked Sanity Check (`bench/tasks/`)**: Standalone fully-specified tasks measuring pure prompt overhead when zero ambiguity exists.
-- `sequence-v2` is the hardened 3-PR multi-trial version of Suite 1 with a fixed Simulated Product Owner card and 17 cumulative held-out acceptance tests.
+- Internal paths `bench/sequence-v2/` (Suite 1) and `track-d/` (Suite 2) are retained for git history and report link stability; `bench/run-bench.sh` accepts `--suite suite-1` and `--suite suite-2`.
 </details>
 
 ---
@@ -80,10 +79,10 @@ Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestr
 | **Suite 2** *(Legacy Migration)* | `vanilla` | 3/9 (**33.3%**) | **3/9 PR** (92.3%: 24/26) | 2.00 (815 LOC) | 3,784 | `3.96x` *(max 14.6x)* | 6.25M | 2,957s |
 | **Suite 2** *(Legacy Migration)* | **`agent-trunk` (Slimmed)** | **9/9 (100%)** | **9/9 PR (100%: 26/26)** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
 
-> **Practical Rule of Thumb — Not a Silver Bullet, Just Reliable Coverage Where It Counts**:
-> `agent-trunk` isn't meant to be a "magic universal cure-all," nor do you need it for every trivial edit:
-> - **Simple CRUD / isolated tweaks**: `vanilla` is already fast and capable (`1,252s`, `8/9` spontaneous Ask-First)—no extra harness needed.
-> - **Everyday multi-PR / legacy-constrained work (the majority of real production changes)**: Once complexity rises even slightly, repo familiarity breeds complacency on PR 2+ (`0/6` questions; `3/9` first-pass PRs despite `92.3%` of test items passing). Mechanically resolving every unknown *before* writing code—and checking diffs with concrete counterexamples (`Proof`) rather than agent-to-agent chatter—covers the vast majority of day-to-day maintenance traps while cutting wall time (`-39.6%`) and test bloat (`-48.9%`).
+> **Why Keep a Lightweight Harness? (Not an All-Powerful Framework—Just Thin, Reliable Coverage)**
+> `agent-trunk` is intentionally minimal—just **three thin rules** (resolve unknowns before coding, run 0-token checks, and audit diffs in a fresh session with concrete counterexamples; trivial Tier-0 tweaks skip subagents entirely):
+> - **Simple CRUD / isolated tweaks**: Modern `vanilla` auto-routers already handle these fine (`1,252s`, `8/9` spontaneous Ask-First).
+> - **Everyday multi-PR / legacy-constrained changes (the majority of real work)**: Once complexity rises even slightly, repo familiarity breeds complacency on PR 2+ (`0/6` questions; `3/9` first-pass PRs despite `92.3%` of test items passing). Keeping a lightweight guardrail like `agent-trunk` in place covers the vast majority of day-to-day maintenance traps (`-39.6%` wall time, `-48.9%` test bloat) without heavy multi-agent overhead.
 
 ---
 
@@ -102,15 +101,19 @@ npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --pre
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-dup --dry-run
 ```
 
-> **Critical Isolation Finding (`~/.gemini/` Path Collision)**: Antigravity CLI (`agy`) loads **both** `~/.gemini/{GEMINI.md,AGENTS.md,skills}` (used by Gemini CLI `--target gemini`) **and** `~/.gemini/config/{rules/*.md,skills}` (used by Antigravity `--target antigravity`). Having both tools installed on one machine silently contaminates `vanilla` baselines if only `~/.gemini/config/` is hidden, and **double-loads** always-on rules during `agent-trunk` runs. `bench/run-bench.sh` enforces full 8-path isolation (`--isolate-global`) and deduplication (`--clean-gemini-dup`); see **[`bench/README.md`](./bench/README.md)** for the full path matrix.
+> **Critical Finding — Asymmetric `~/.gemini/` Contamination Between Gemini CLI & Antigravity**:
+> While Gemini CLI reads only `~/.gemini/`, **Antigravity CLI (`agy`) loads BOTH `~/.gemini/{GEMINI.md,AGENTS.md,skills}` (Gemini CLI's root) AND `~/.gemini/config/{AGENTS.md,GEMINI.md,rules/*.md,skills}` + `~/.gemini/antigravity-cli/skills` (all 8 paths) simultaneously.** That asymmetry creates three concrete failure patterns when both tools exist on the same machine:
+> 1. **Stale / Conflicting Rule Bleed-Through (Everyday Dev Trap)**: Old personal prompts, outdated harness versions, or conflicting rules left in `~/.gemini/GEMINI.md` from earlier Gemini CLI usage are silently injected into Antigravity—even when `~/.gemini/config/` looks clean (Gemini CLI itself seems unaffected, making the bug hard to spot).
+> 2. **Same-Harness Double-Loading (`--clean-gemini-dup`)**: Installing the same harness for both `--target gemini` and `--target antigravity` injects identical always-on rules and duplicate `skills/` **twice per turn** in Antigravity, inflating input tokens and degrading prompt signal-to-noise ratio (the exact inverse of our slimming win).
+> 3. **Broken `vanilla` Baselines & Troubleshooting (`--isolate-global`)**: Temporarily hiding only `~/.gemini/config/` to test `vanilla` or debug behavior still leaks `~/.gemini/{GEMINI.md,AGENTS.md,skills}` into the session (we caught this in early logs, discarded the contaminated batch, and enforced 8-path `--isolate-global` + `--clean-gemini-dup` in `bench/run-bench.sh`; see **[`bench/README.md`](./bench/README.md)**).
 
 ---
 
 ## 5. Document & Tooling Index
 
 ### Scenarios & Held-Out Rubrics
-- **Suite 1 (`sequence-v2`)**: [Prompts (EN)](./bench/sequence-v2/rough-sequence-v2.md) · [Prompts (日本語)](./bench/sequence-v2/rough-sequence-v2.ja.md) · [Simulated PO Card](./bench/sequence-v2/simulated-po.md)
-- **Suite 2 (`track-d`)**: [Prompts & 3-Layer Setup](./bench/track-d/rough-track-d.md) · [Simulated PO Card](./bench/track-d/simulated-po.md) · [Target App Docs](./track-d/docs/architecture.md)
+- **Suite 1 — Greenfield Feature Growth**: [Prompts (EN)](./bench/sequence-v2/rough-sequence-v2.md) · [Prompts (日本語)](./bench/sequence-v2/rough-sequence-v2.ja.md) · [Simulated PO Card](./bench/sequence-v2/simulated-po.md)
+- **Suite 2 — Legacy System Migration**: [Prompts & 3-Layer Setup](./bench/track-d/rough-track-d.md) · [Simulated PO Card](./bench/track-d/simulated-po.md) · [Target App Docs](./track-d/docs/architecture.md)
 
 ### Benchmark Reports
 - **Study 1 — 3 Frontier Models on Suite 1 (54 PRs)**: [English](./bench/results-v2-cross-model.md) · [日本語](./bench/results-v2-cross-model.ja.md)

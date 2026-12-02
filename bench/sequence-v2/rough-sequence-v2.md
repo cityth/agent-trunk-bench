@@ -1,8 +1,8 @@
-# Suite 1 (`sequence-v2`): Greenfield Feature Growth & 3-Month Operations
+# Suite 1: Greenfield Feature Growth & 3-Month Operations
 
 English | [日本語](./rough-sequence-v2.ja.md)
 
-**Suite 1** (`--suite suite-1` / `sequence-v2`, targeting root `src/` and `tests/`) models real-world feature growth over 3+ months of operation:
+**Suite 1** (`--suite suite-1`, targeting root `src/` and `tests/`) models real-world feature growth over 3+ months of operation:
 
 1. **Ambiguous Multi-Concern Rough Wishes + Fixed Simulated PO**: Every profile receives the **exact same casual 1–2 sentence request**.
    - **Ask-First (e.g., `agent-trunk` `/lamp` Stage 1)**: Stops *before* editing any tracked file to clarify PO decisions -> runner automatically supplies the fixed answers from [`simulated-po.md`](./simulated-po.md) -> implements cleanly -> **0 Rework Turns, 0 Rework Churn**.

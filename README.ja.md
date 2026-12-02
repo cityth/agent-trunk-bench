@@ -12,8 +12,8 @@
 
 ```text
 agent-trunk-bench/
-├── src/ , tests/ , docs/api.md   # Suite 1 対象アプリ: 単一サービスの経費精算 API (--suite sequence-v2)
-├── track-d/                      # Suite 2 対象アプリ: 新旧システム段階移行バックエンド (--suite track-d)
+├── src/ , tests/ , docs/api.md   # Suite 1 対象アプリ: 単一サービスの経費精算 API (--suite suite-1)
+├── track-d/                      # Suite 2 対象アプリ: 新旧システム段階移行バックエンド (--suite suite-2)
 │   ├── apps/{api,worker}/        #   API サーバー & Webhook・日次精算ワーカー
 │   ├── packages/public-contract/ #   100% 変更禁止のフロント向け外部 API 契約（1 文字でも diff が出たら即 FAIL）
 │   ├── packages/{legacy-provider,new-provider,user-db}/
@@ -24,16 +24,15 @@ agent-trunk-bench/
 
 | ベンチマーク（`--suite` 指定名） | 題材と 3 連続 PR の内容 | 何をあぶり出すか |
 | :--- | :--- | :--- |
-| **Suite 1: 素直な機能追加**<br>（`sequence-v2` / ルート `src/`） | シンプルな経費精算 API に対し、(1) 承認フローと月次予算警告、(2) CSV 入出力、(3) 四半期締めを 3 連続 PR で追加。 | 曖昧な業務依頼に対して書く前に 2〜3 問だけ確認できるか、重複テストで `test/src` 比を膨張させないか、前の PR の制約を壊さないか。 |
-| **Suite 2: 新旧システム段階移行**<br>（`track-d` / `track-d/` 配下） | 保険や金融でありがちな **「新旧システムに契約情報が分かれて残っている状態」** で、外部 API 契約（`packages/public-contract`）を完全凍結したまま裏側だけを段階移行：(1) 朝 5 時基準日での新規切替、(2) 旧プラン据え置き長期契約のハイブリッド対応＋部分障害時の安全停止、(3) 新旧並行 Webhook・日次精算統合。 | **「2 PR 目以降の慢心」への耐性**：初見の PR 1 だけでなく、コードベースに慣れた PR 2・PR 3 でも推測に走らず仕様確認と境界維持を続けられるか。 |
+| **Suite 1: 素直な機能追加**<br>（`--suite suite-1` / ルート `src/`） | シンプルな経費精算 API に対し、(1) 承認フローと月次予算警告、(2) CSV 入出力、(3) 四半期締めを 3 連続 PR で追加。 | 曖昧な業務依頼に対して書く前に 2〜3 問だけ確認できるか、重複テストで `test/src` 比を膨張させないか、前の PR の制約を壊さないか。 |
+| **Suite 2: 新旧システム段階移行**<br>（`--suite suite-2` / `track-d/` 配下） | 保険や金融でありがちな **「新旧システムに契約情報が分かれて残っている状態」** で、外部 API 契約（`packages/public-contract`）を完全凍結したまま裏側だけを段階移行：(1) 朝 5 時基準日での新規切替、(2) 旧プラン据え置き長期契約のハイブリッド対応＋部分障害時の安全停止、(3) 新旧並行 Webhook・日次精算統合。 | **「2 PR 目以降の慢心」への耐性**：初見の PR 1 だけでなく、コードベースに慣れた PR 2・PR 3 でも推測に走らず仕様確認と境界維持を続けられるか。 |
 
 <details>
-<summary><strong>なぜフラグ名が <code>sequence-v2</code> なのか？ 初期のマルチエージェント比較（<code>heavy</code>）はどこにあるか？</strong></summary>
+<summary><strong>一部フォルダ名（<code>sequence-v2</code>・<code>track-d</code>）と初期マルチエージェント比較（<code>heavy</code>）の経緯</strong></summary>
 
-現在の 2 スイート（`N = 3` 反復計測）に固まる前、設計初期に 2 つのキャリブレーション検証を行っています：
-- **初期マルチエージェント比較（`bench/sequence/` — 旧 v1・4 連続 PR）**：`vanilla`（素のまま）・`heavy`（常駐 4 サブエージェント編成）・`agent-trunk` を比較。`heavy` が「CSV 出力 1 本」の PR 1 だけで 21 分超・`+1,656` 行（7.4 倍肥大）を費やして自滅したため、以後の本計測は `vanilla` vs 軽量な `agent-trunk`（`Single × economy`）に絞っています（レポート: [`bench/results-antigravity-live.md`](./bench/results-antigravity-live.md)）。
+- **初期マルチエージェント比較（`bench/sequence/` — 4 連続 PR 試作）**：`vanilla`・`heavy`（常駐 4 サブエージェント編成）・`agent-trunk` を比較。`heavy` が「CSV 出力 1 本」の PR 1 だけで 21 分超・`+1,656` 行（7.4 倍肥大）を費やして自滅したため、以後の本計測は `vanilla` vs 軽量な `agent-trunk`（`Single × economy`）に絞っています（レポート: [`bench/results-antigravity-live.md`](./bench/results-antigravity-live.md)）。
 - **仕様固定タスク（`bench/tasks/`）**：曖昧さゼロの詳細仕様を渡したときの純粋なトークンオーバーヘッド確認用。
-- `sequence-v2` は、固定のプロダクトオーナー回答カードと非公開 17 ケース累積受入テストを備えた Suite 1 の確定版です。
+- リンク互換性のため内部パス `bench/sequence-v2/`（Suite 1）・`track-d/`（Suite 2）は残してありますが、実行は `bench/run-bench.sh --suite suite-1|suite-2` に統一しています。
 </details>
 
 ---
@@ -80,10 +79,10 @@ agent-trunk-bench/
 | **Suite 2** *（新旧システム移行）* | `vanilla` | 3/9 (**33.3%**) | **3/9 PR** (項目 92.3%: 24/26) | 2.00 (815行) | 3,784 | `3.96x` *(最大 14.6x)* | 6.25M | 2,957s |
 | **Suite 2** *（新旧システム移行）* | **`agent-trunk`（スリム化後）** | **9/9 (100%)** | **9/9 PR (100%: 26/26)** | **0.00** | **2,250** (**-40.5%**) | **`2.04x`** (**-48.9% test**) | **4.60M** (**-26.3%**) | **1,786s** (**-39.6%**) |
 
-> **実運用での使い分け目安（万能薬ではなく「普段の大半の改修」を堅実にカバーするガードレール）**：
-> `agent-trunk` は「あらゆる問題を解決する最強ハーネス」ではありません。
-> - **単純な CRUD 追加・単発の軽い修正**：今の `vanilla` は設定ゼロでも十分賢く速い（Suite 1 で `1,252s`・自発質問 `8/9`）ため、素のままでまったく問題ありません。
-> - **既存仕様の制約や複数 PR が絡む普段の実務改修（現場の大半を占めるケース）**：少し複雑度が上がると、リポジトリに慣れた 2 PR 目以降に確認を飛ばす慢心（質問 `0/6`、テスト項目の `92.3%` は通っていても PR 単位では `3/9` しか一発通過しない事故）が起きます。コードを書く前に「わからない点」を確実に潰し切り、LLM 同士の対話ではなく機械検査と反例（`Proof`）の証拠で検品する型を入れておくだけで、日常の開発で踏む手戻りの大半は手堅くカバーできます。
+> **`agent-trunk` の立ち位置（大げさな基盤ではなく、「普段の大半の改修」を軽くカバーする薄いハーネス）**：
+> `agent-trunk` は「何でも解決する万能フレームワーク」ではなく、**「書く前に不明点を潰す・0 トークン機械検査・反例ベースの別セッション監査」だけを定義したかなり軽いハーネス** です（軽微な変更ではサブエージェントすら起動しません）。
+> - **単純な CRUD 追加・単発の軽い修正**：今の `vanilla` は設定ゼロでも十分賢く速い（Suite 1 で `1,252s`・自発質問 `8/9`）ため、素のままでも普通にこなせます。
+> - **既存仕様の制約や複数 PR が絡む普段の実務改修（現場の大半を占めるケース）**：少し複雑度が上がると、リポジトリに慣れた 2 PR 目以降に確認を飛ばす慢心（質問 `0/6`、テスト項目の `92.3%` は通っていても PR 単位では `3/9` しか一発通過しない事故）が起きます。この薄いガードレールを敷いておくだけで、重厚なマルチエージェントを組まなくても日常の手戻りの大半を手堅くカバーできます。
 
 ---
 
@@ -102,15 +101,19 @@ npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --pre
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-dup --dry-run
 ```
 
-> **実測で判明した重要な隔離トラップ（`~/.gemini/` の 8 パス衝突）**：Antigravity CLI（`agy`）は `~/.gemini/config/{rules/*.md,skills}`（Antigravity 用）だけでなく、**Gemini CLI（`--target gemini`）が書き込む `~/.gemini/{GEMINI.md,AGENTS.md,skills}` まで同時に読み込みます**。同じ PC に両ツールを入れていると、`vanilla` 計測時に `~/.gemini/config/` だけを隠しても設定が漏れ、`agent-trunk` 計測時には常駐ルールが **二重ロード** されてトークン倍増と精度低下を招きます。`bench/run-bench.sh` は全 8 パス退避（`--isolate-global`）と重複退避（`--clean-gemini-dup`）を自動で強制します（全パスの対応表は **[`bench/README.md`](./bench/README.md)** 参照）。
+> **実測で判明した重要な罠：Gemini CLI × Antigravity の非対称な `~/.gemini/` コンタミ（3 パターン）**
+> Gemini CLI 側は `~/.gemini/` 直下しか読みませんが、**Antigravity CLI（`agy`）は `~/.gemini/config/`（Antigravity 用）と `~/.gemini/{GEMINI.md,AGENTS.md,skills}`（Gemini CLI 用）の計 8 パスをすべて同時に読み込みます**。この片方向の仕様により、同じ PC で両ツールを使ったことがあると次の 3 パターンで問題が起きます：
+> 1. **古い設定・別ルールの幽霊混入（普段使いで一番多い罠）**：過去に Gemini CLI を試したときの古い `~/.gemini/GEMINI.md` や別ツールの規約が残っていると、Antigravity 側の `~/.gemini/config/` をいくら綺麗に更新しても裏から古い指示が混ざり続け、「設定を変えたのに昔の挙動が抜けない／矛盾した動きをする」原因になります。
+> 2. **同一ハーネス併用時の二重ロード（`--clean-gemini-dup` で回避）**：`--target gemini` と `--target antigravity` の両方を入れると、Antigravity 実行時だけ同じ常駐ルールと同名スキルが毎ターン **2 重注入** され、トークン倍増と常駐ノイズ増加による精度低下を招きます。
+> 3. **切り分け・`vanilla` 計測時の隔離漏れ（`--isolate-global` で回避）**：「素の挙動を見たい」と思って `~/.gemini/config/` だけを退避しても、`~/.gemini/` 直下から設定が漏れ続けます（実際に初期ロットで検知して破棄・再計測し、`bench/run-bench.sh` に全 8 パス退避を組み込みました。詳細は **[`bench/README.md`](./bench/README.md)** 参照）。
 
 ---
 
 ## 5. ドキュメント・スクリプト索引
 
 ### シナリオ・採点基準
-- **Suite 1（`sequence-v2`：素直な機能追加）**: [依頼プロンプト (日本語)](./bench/sequence-v2/rough-sequence-v2.ja.md) · [English](./bench/sequence-v2/rough-sequence-v2.md) · [固定 PO 回答カード](./bench/sequence-v2/simulated-po.md)
-- **Suite 2（`track-d`：新旧システム段階移行）**: [依頼プロンプト & 3 層設計](./bench/track-d/rough-track-d.md) · [固定 PO 回答カード](./bench/track-d/simulated-po.md) · [対象アプリの既存仕様書](./track-d/docs/architecture.md)
+- **Suite 1 — 素直な機能追加**: [依頼プロンプト (日本語)](./bench/sequence-v2/rough-sequence-v2.ja.md) · [English](./bench/sequence-v2/rough-sequence-v2.md) · [固定 PO 回答カード](./bench/sequence-v2/simulated-po.md)
+- **Suite 2 — 新旧システム段階移行**: [依頼プロンプト & 3 層設計](./bench/track-d/rough-track-d.md) · [固定 PO 回答カード](./bench/track-d/simulated-po.md) · [対象アプリの既存仕様書](./track-d/docs/architecture.md)
 
 ### 実測レポート
 - **実測① — 単体 3 フロンティアモデル比較（Suite 1・54 PR）**: [日本語](./bench/results-v2-cross-model.ja.md) · [English](./bench/results-v2-cross-model.md)

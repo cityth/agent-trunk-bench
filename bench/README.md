@@ -38,16 +38,18 @@ Specifically, `agy` reads **all 8 global paths** on startup:
 | **Antigravity config** | `~/.gemini/config/AGENTS.md`, `~/.gemini/config/GEMINI.md`, `~/.gemini/config/rules/*.md`, `~/.gemini/config/skills/` | Antigravity (`--target antigravity`) |
 | **CLI-specific skills** | `~/.gemini/antigravity-cli/skills/` | Antigravity CLI |
 
-This creates two concrete failure modes that our runners guard against mechanically:
+Because Gemini CLI reads only `~/.gemini/` while `agy` loads **both** namespaces (an asymmetric overlap), developers with both tools on one machine hit **three concrete contamination patterns**:
 
-1. **Silent `vanilla` Contamination (`--isolate-global`)**:
-   Hiding only `~/.gemini/config/` leaves `~/.gemini/GEMINI.md` active — silently feeding `agent-trunk` rules into `vanilla` runs (we caught this in early logs, discarded the contaminated batch, and added a fail-closed 8-path check + auto-restoring `--isolate-global` trap in `run-agy-sequence-v2.sh`).
-2. **Silent Double-Loading Token Tax (`--clean-gemini-dup`)**:
-   If a developer installs both `--target antigravity` and `--target gemini` on the same machine, `agy` loads `~/.gemini/GEMINI.md` **on top of** `~/.gemini/config/rules/*.md` every turn — doubling always-on rule tokens and degrading prompt signal-to-noise ratio. Pass `--clean-gemini-dup` to temporarily move `~/.gemini/{GEMINI.md,skills}` aside during `agy` `agent-trunk` runs (auto-restored via `trap`).
-3. **Claude Code Isolation (`--setting-sources project`)**:
-   For `claude`, `vanilla` / `heavy` runs automatically pass `--setting-sources project` (verified 0% leakage of `~/.claude/CLAUDE.md` and `~/.claude/skills/lamp`), while `agent-trunk` fails closed if `~/.claude/CLAUDE.md` or `~/.claude/skills/lamp/SKILL.md` is absent.
+1. **Pattern A — Stale / Conflicting Rule Bleed-Through (Everyday Dev Trap)**:
+   A developer tried Gemini CLI earlier (leaving an old personal prompt, conflicting coding style, or older harness version in `~/.gemini/GEMINI.md` or `~/.gemini/skills/`) and later configures or upgrades only Antigravity (`~/.gemini/config/`). Gemini CLI behaves normally, while Antigravity silently merges the stale `~/.gemini/` instructions every turn — causing inexplicable rule conflicts or "ghost" behavior even when `~/.gemini/config/` looks completely clean.
+2. **Pattern B — Same-Harness Double-Loading Token Tax (`--clean-gemini-dup`)**:
+   If a developer installs the same harness for both `--target antigravity` and `--target gemini` on one machine, `agy` loads `~/.gemini/{AGENTS.md,GEMINI.md,skills}` **on top of** `~/.gemini/config/{rules/*.md,skills}` every turn — doubling always-on rule tokens, registering duplicate skill definitions, and degrading prompt signal-to-noise ratio. Pass `--clean-gemini-dup` to temporarily move `~/.gemini/{AGENTS.md,GEMINI.md,skills}` aside during `agy` `agent-trunk` runs (auto-restored via `trap`).
+3. **Pattern C — Silent `vanilla` / Troubleshooting Contamination (`--isolate-global`)**:
+   Temporarily moving aside only `~/.gemini/config/` to benchmark `vanilla` or isolate a bug leaves `~/.gemini/{AGENTS.md,GEMINI.md,skills}` active — silently contaminating the baseline (we caught this in early logs, discarded the contaminated batch, and added a fail-closed 8-path check + auto-restoring `--isolate-global` trap in `run-agy-sequence-v2.sh`).
 
-> **Concurrency Rule**: Never run `agy` `vanilla` (`--isolate-global`) at the same time as an interactive `agy` session on the same OS user account, because `--isolate-global` temporarily moves `~/.gemini/` rules aside until the script exits.
+*Claude Code Isolation (`--setting-sources project`)*: For `claude`, `vanilla` / `heavy` runs automatically pass `--setting-sources project` (verified 0% leakage of `~/.claude/CLAUDE.md` and `~/.claude/skills/lamp`), while `agent-trunk` fails closed if `~/.claude/CLAUDE.md` or `~/.claude/skills/lamp/SKILL.md` is absent.
+
+> **Concurrency Rule**: Never run `agy` `vanilla` (`--isolate-global`) or `--clean-gemini-dup` at the same time as an interactive `agy` / `gemini` session on the same OS user account, because those flags temporarily move `~/.gemini/` paths aside until the script exits.
 
 ---
 

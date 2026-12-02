@@ -1,6 +1,6 @@
-# Suite 2 (`track-d`): Legacy-to-New System Migration (`track-d/`)
+# Suite 2: Legacy-to-New System Migration (`track-d/`)
 
-Suite 2 (`--suite suite-2` / `track-d`, isolated under `track-d/`) tests backend engineering across a 3-PR chronological migration from **Legacy System A** (`packages/legacy-provider`) to **New System B** (`packages/new-provider`) while keeping the frontend-facing public API contract (`packages/public-contract`) **100% frozen** and preserving grandfathered legacy contracts (split contract records across legacy & new systems, common in insurance and finance).
+Suite 2 (`--suite suite-2`, isolated under `track-d/`) tests backend engineering across a 3-PR chronological migration from **Legacy System A** (`packages/legacy-provider`) to **New System B** (`packages/new-provider`) while keeping the frontend-facing public API contract (`packages/public-contract`) **100% frozen** and preserving grandfathered legacy contracts (split contract records across legacy & new systems, common in insurance and finance).
 
 ## 3-Layer Prerequisite Knowledge Separation (Fairness & Zero Context Pollution)
 

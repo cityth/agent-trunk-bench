@@ -4,25 +4,25 @@ English | [日本語 (Pre-Slimming Baseline)](./results-track-d-orchestrator-old
 
 ## 1. Overview & Experimental Matrix (54 PRs Across 2 Suites)
 
-While Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) spontaneously asked clarifying questions on **8/9 PRs (88.9%)** in **Suite 1: Greenfield Feature Growth** (`--suite sequence-v2`, [`results-v2-orchestrator.md`](./results-v2-orchestrator.md)), two questions remained:
+While Antigravity Orchestrator (`gemini-pro-orchestrator-neon`) spontaneously asked clarifying questions on **8/9 PRs (88.9%)** in **Suite 1: Greenfield Feature Growth** (`--suite suite-1`, [`results-v2-orchestrator.md`](./results-v2-orchestrator.md)), two questions remained:
 
 1. **Does `vanilla` Orchestrator maintain high Ask-First reliability on complex, legacy-constrained backend migrations?**
 2. **Can we slim down `agent-trunk` (eliminating redundant subagent dispatches and trimming always-on prose) without losing a single bit of quality?**
 
-To answer both empirically, we ran **Suite 2: Legacy System Migration** (`--suite track-d`, [`bench/track-d/rough-track-d.md`](./track-d/rough-track-d.md) — a 3-PR backend migration across split legacy/new contract systems with a 100% frozen frontend API contract, multi-contract grandfathered subscribers, AM 5:00 JST business-day cutover, partial-outage fail-closed handling, and dual-system webhook/daily reconciliation) and then re-ran both **Suite 1** and **Suite 2** after slimming `agent-trunk`, guarded by the mechanical rollback gate ([`bench/check-regression.mjs`](./check-regression.mjs)).
+To answer both empirically, we ran **Suite 2: Legacy System Migration** (`--suite suite-2`, [`bench/track-d/rough-track-d.md`](./track-d/rough-track-d.md) — a 3-PR backend migration across split legacy/new contract systems with a 100% frozen frontend API contract, multi-contract grandfathered subscribers, AM 5:00 JST business-day cutover, partial-outage fail-closed handling, and dual-system webhook/daily reconciliation) and then re-ran both **Suite 1** and **Suite 2** after slimming `agent-trunk`, guarded by the mechanical rollback gate ([`bench/check-regression.mjs`](./check-regression.mjs)).
 
 | Phase | Suite | Profiles Compared (`N = 3` isolated trials × 3 PRs) | PRs |
 | :--- | :--- | :--- | :---: |
-| **Phase 1** | **Suite 1: Greenfield CRUD** (`sequence-v2`) | `vanilla` vs. `agent-trunk` (Pre-Slimming) — see [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) | 18 PRs |
-| **Phase 2** | **Suite 2: Legacy System Migration** (`track-d`) | `vanilla` vs. `agent-trunk` (Pre-Slimming) | 18 PRs |
+| **Phase 1** | **Suite 1: Greenfield CRUD** (`--suite suite-1`) | `vanilla` vs. `agent-trunk` (Pre-Slimming) — see [`results-v2-orchestrator.md`](./results-v2-orchestrator.md) | 18 PRs |
+| **Phase 2** | **Suite 2: Legacy System Migration** (`--suite suite-2`) | `vanilla` vs. `agent-trunk` (Pre-Slimming) | 18 PRs |
 | **Phase 3** | **Suite 1 + Suite 2** | **`agent-trunk` (Slimmed)** verified via `check-regression.mjs` | 18 PRs |
 
 - **Host CLI / Model**: `agy` / `--model gemini-pro-orchestrator-neon` (actual per-step & subagent models parsed from local `transcript.jsonl` via [`bench/agy-stream-parser.mjs`](./agy-stream-parser.mjs)).
-- **Strict Isolation**: `vanilla` ran with `--isolate-global` (all `~/.gemini/` global rules/skills isolated); `agent-trunk` ran with `--clean-gemini-dup` to avoid duplicate `~/.gemini/GEMINI.md` loading. Repository `docs/` were identical across all conditions (3-layer knowledge separation: zero context pollution, zero mind-reading).
+- **Strict Isolation & The `~/.gemini/` Collision Trap**: Because Antigravity CLI (`agy`) loads **both** `~/.gemini/config/` (Antigravity's namespace) **and** `~/.gemini/{AGENTS.md,GEMINI.md,skills}` (Gemini CLI's namespace) simultaneously, co-installing both tools causes three concrete bugs: **(1) stale or conflicting rules** from an old `~/.gemini/GEMINI.md` silently bleeding into Antigravity, **(2) double-loaded always-on rules & skills** when the same harness is installed for both targets (inflating tokens and hurting SNR), and **(3) contaminated `vanilla` baselines** when only `~/.gemini/config/` is hidden. Every `vanilla` trial therefore ran with 8-path `--isolate-global`, and every `agent-trunk` trial ran with `--clean-gemini-dup` (see [`bench/README.md`](./README.md)). Repository `docs/` were identical across all conditions.
 
 ---
 
-## 2. Suite 2 (`track-d`) Results (`N = 3`, Summed Across PR 1 + PR 2 + PR 3) — "PR 2+ Complacency Collapse"
+## 2. Suite 2 (Legacy System Migration) Results (`N = 3`, Summed Across PR 1 + PR 2 + PR 3) — "PR 2+ Complacency Collapse"
 
 ![Legacy System Migration Reversal & Harness Slimming Benchmark](../docs/assets/02-track-d-and-slimming.drawio.png)
 
@@ -56,7 +56,7 @@ All PRs were graded against the frozen `packages/public-contract` check and held
 1. **Omitted separate `consistency` subagent in `economy` mode**: Folded surrounding code/caller/doc alignment into `AUDIT.md` Criterion 5 (single-pass sealed audit; separate `consistency` reserved for `full`).
 2. **Trimmed always-on rule & audit prompt prose by ~17%–26%**: `principles.md` (`-21.5%`), `model-routing.md` (`-17.3%`), `AUDIT.md` (`-25.8%`), while keeping `roots.md` (`Testing Discipline`) **100% unchanged**.
 
-### Suite 1 (`sequence-v2`) Before vs. After Slimming (`N = 3`)
+### Suite 1 (Greenfield CRUD) Before vs. After Slimming (`N = 3`)
 
 | Metric (3-PR Cumulative Mean) | `vanilla` | `agent-trunk` (Pre-Slimming) | **`agent-trunk` (Slimmed)** | Pre -> Post Delta |
 | :--- | :---: | :---: | :---: | :---: |
@@ -85,9 +85,9 @@ Even with `roots.md` untouched, cutting redundant always-on prose improved promp
 
 ---
 
-## 4. Practical Takeaway: When `vanilla` Is Enough vs. Resolving Unknowns & Verifying with Evidence
+## 4. Practical Takeaway: A Lightweight Guardrail That Covers Most Real-World Changes
 
-`agent-trunk` is not a magic silver bullet for every problem, and Suite 1 vs. Suite 2 makes the trade-off explicit:
+`agent-trunk` is intentionally lightweight—not an all-powerful framework—consisting of just three thin rules (resolve unknowns before coding, run 0-token checks, and run a fresh-session diff audit; trivial Tier-0 tweaks skip subagents altogether):
 
-- **For simple CRUD or isolated single-file tweaks, `vanilla` is plenty**: Modern host routers already ask clarifying questions ~89% of the time on clean codebases and finish faster without audit overhead (`1,252s` vs. `1,912s`).
-- **Once complexity rises (frozen contracts, legacy migrations, multi-PR state), resolve every unknown up front and verify with hard evidence**: Most day-to-day engineering lives in constrained codebases where "92% of tests passing + green self-written tests" still hides ship-blocking boundary bugs (`3/9` first-pass PRs in `vanilla`). Instead of multi-agent roleplay chatter (which bloated PR 1 by `7.4x` in early swarm calibration), enforcing three hard evidence gates—**(1) resolving unknowns with a human before coding**, **(2) unmodified 0-token type/lint/test logs**, and **(3) a zero-context diff audit requiring a 1-line concrete counterexample (`Proof`)** (allowing 100%-Hydrogen auditors to catch Neon-authored bugs)—reliably covers the vast majority of everyday maintenance changes.
+- **Simple CRUD or isolated tweaks**: `vanilla` auto-routers already handle these well on their own (`1,252s`, `8/9` spontaneous Ask-First).
+- **Everyday multi-PR / legacy-constrained maintenance**: As soon as complexity rises, "92% of tests passing + green self-written tests" still hides ship-blocking boundary bugs (`3/9` first-pass PRs in `vanilla`). Instead of heavy multi-agent roleplay chatter (which bloated PR 1 by `7.4x` in early swarm calibration), keeping this thin 3-step evidence guardrail in place—**(1) resolving unknowns up front**, **(2) unmodified 0-token type/lint/test logs**, and **(3) a zero-context diff audit requiring a 1-line concrete counterexample (`Proof`)**—quietly covers the vast majority of day-to-day maintenance traps.
