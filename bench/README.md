@@ -71,8 +71,19 @@ bash bench/run-bench.sh --host agy --suite suite-1 --profile agent-trunk --model
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-1 --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
 
+# 4. Antigravity Native /swarm (Orchestrator+Swarm vanilla/agent-trunk & fixed-model+Swarm; defaults --print-timeout 0 + /usage snapshots)
+# 4a. Orchestrator + /swarm (vanilla only, N=1 pilot)
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --profiles vanilla --trials 1 --clean-gemini-dup
+# 4b. Orchestrator + /swarm (vanilla vs agent-trunk paired, N=1 pilot)
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --profiles vanilla,agent-trunk --trials 1 --clean-gemini-dup
+# 4c. Fixed model (e.g. Neon) + /swarm + agent-trunk
+bash bench/run-bench.sh --host agy --swarm --suite suite-2 --profile agent-trunk --model gemini-4-neon-high --trials 1 --clean-gemini-dup
+# 4d. Side-by-side Orchestrator+/swarm vs Fixed-model+/swarm in one run
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --model gemini-pro-orchestrator-neon --compare-baseline gemini-4-neon-high --profiles vanilla,agent-trunk --trials 1 --clean-gemini-dup
+
 # Dry-run check (prints resolved command or snapshots agy environment without running PRs)
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --dry-run
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --trials 1 --clean-gemini-dup --dry-run
 ```
 
 *(Underlying host scripts `run-claude-sequence-v2.sh`, `run-agy-sequence-v2.sh`, and `run-agy-orchestrator-bench.sh` remain directly callable for backward compatibility.)*

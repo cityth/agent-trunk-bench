@@ -47,10 +47,11 @@ function fmt(s, digits = 1, suffix = "") {
   return `${m}${suffix} (${lo}..${hi})`;
 }
 
-// Group cumulative 3-PR runs by (mode, model, trial) so multi-model JSONL files never collide
+// Group cumulative 3-PR runs by (mode, model, swarm, trial) so standard vs /swarm JSONL files never collide
 const byGroup = new Map();
 for (const r of records) {
-  const model = r.model ?? "unknown";
+  const baseModel = r.model ?? "unknown";
+  const model = r.swarm ? `${baseModel} (+/swarm)` : baseModel;
   const key = `${r.mode}\t${model}`;
   if (!byGroup.has(key)) byGroup.set(key, { mode: r.mode, model, trials: new Map() });
   const trialMap = byGroup.get(key).trials;
@@ -125,12 +126,16 @@ for (const { mode, model, trials: trialMap } of byGroup.values()) {
 // Optional section 2: Per-Actual-Model Breakdown (for Orchestrator / multi-model runs)
 const modelRows = [];
 const subagentRows = [];
+const swarmWorkerRows = [];
 
 for (const { mode, model, trials: trialMap } of byGroup.values()) {
   const perActual = new Map();
   let groupTotalSteps = 0;
   let groupTotalOut = 0;
   const subCounts = new Map();
+  const perWorkerModel = new Map();
+  let workerTotalSteps = 0;
+  let workerTotalOut = 0;
 
   for (const rows of trialMap.values()) {
     for (const r of rows) {
@@ -147,6 +152,21 @@ for (const { mode, model, trials: trialMap } of byGroup.values()) {
           acc.thinking += Number(st.thinkingTokens ?? 0);
           groupTotalSteps += Number(st.steps ?? 0);
           groupTotalOut += Number(st.outputTokens ?? 0);
+        }
+      }
+      if (r.swarmSummary?.workerModelBreakdown && typeof r.swarmSummary.workerModelBreakdown === "object") {
+        for (const [actualModel, st] of Object.entries(r.swarmSummary.workerModelBreakdown)) {
+          if (!perWorkerModel.has(actualModel)) {
+            perWorkerModel.set(actualModel, { steps: 0, input: 0, cache: 0, output: 0, thinking: 0 });
+          }
+          const acc = perWorkerModel.get(actualModel);
+          acc.steps += Number(st.steps ?? 0);
+          acc.input += Number(st.inputTokens ?? 0);
+          acc.cache += Number(st.cacheReadTokens ?? 0);
+          acc.output += Number(st.outputTokens ?? 0);
+          acc.thinking += Number(st.thinkingTokens ?? 0);
+          workerTotalSteps += Number(st.steps ?? 0);
+          workerTotalOut += Number(st.outputTokens ?? 0);
         }
       }
       if (Array.isArray(r.subagentCalls)) {
@@ -169,6 +189,13 @@ for (const { mode, model, trials: trialMap } of byGroup.values()) {
       `| **${mode}** | \`${model}\` | \`${actualModel}\` | ${acc.steps} (${stepPct}%) | ${acc.input.toLocaleString("en-US")} | ${acc.cache.toLocaleString("en-US")} | ${acc.output.toLocaleString("en-US")} (${outPct}%) | ${acc.thinking.toLocaleString("en-US")} |`,
     );
   }
+  for (const [actualModel, acc] of [...perWorkerModel.entries()].sort((a, b) => b[1].output - a[1].output)) {
+    const stepPct = workerTotalSteps > 0 ? ((acc.steps / workerTotalSteps) * 100).toFixed(1) : "0.0";
+    const outPct = workerTotalOut > 0 ? ((acc.output / workerTotalOut) * 100).toFixed(1) : "0.0";
+    swarmWorkerRows.push(
+      `| **${mode}** | \`${model}\` | \`${actualModel}\` | ${acc.steps} (${stepPct}%) | ${acc.input.toLocaleString("en-US")} | ${acc.cache.toLocaleString("en-US")} | ${acc.output.toLocaleString("en-US")} (${outPct}%) | ${acc.thinking.toLocaleString("en-US")} |`,
+    );
+  }
   for (const [skey, sc] of [...subCounts.entries()].sort((a, b) => b[1].calls - a[1].calls)) {
     const [role, reqModel, actModel] = skey.split("\t");
     const stepsCell = sc.steps > 0 ? String(sc.steps) : "-";
@@ -184,9 +211,16 @@ if (modelRows.length > 0) {
   for (const line of modelRows) console.log(line);
 }
 
+if (swarmWorkerRows.length > 0) {
+  console.log("\n## Swarm Worker Observed Model Breakdown\n");
+  console.log("| Profile | Requested Model | Worker Actual Model | Steps (% share) | Fresh Input | Cache Read | Output (% share) | Thinking |");
+  console.log("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
+  for (const line of swarmWorkerRows) console.log(line);
+}
+
 if (subagentRows.length > 0) {
-  console.log("\n## Subagent / Audit Dispatch Models\n");
-  console.log("| Profile | Requested Model | Subagent Role / Tool | Requested Subagent Model | Observed Model | Calls | Steps | Output Tokens |");
+  console.log("\n## Subagent / Swarm Worker Dispatches\n");
+  console.log("| Profile | Requested Model | Subagent / Worker Role | Requested Model | Observed Model | Calls | Steps | Output Tokens |");
   console.log("| --- | --- | --- | --- | --- | ---: | ---: | ---: |");
   for (const line of subagentRows) console.log(line);
 }

@@ -11,16 +11,19 @@
 #
 # Options:
 #   --suite <name>             Benchmark suite: "sequence-v2" (default) or "track-d"
-#   --model <slug>             Orchestrator model slug from `agy models`
+#   --model <slug>             Orchestrator or fixed model slug from `agy models`
 #                              (default: "gemini-pro-orchestrator-neon";
 #                              also "gemini-pro-orchestrator" for Carbon)
-#   --compare-baseline <slug>  Optional single-model baseline to run in the same session
+#   --compare-baseline <slug>  Optional second model to run in the same session
 #                              (e.g., "gemini-4-neon-high")
 #   --profiles <csv>           Comma-separated profiles (default: "vanilla,agent-trunk")
 #   --trials <N>               Trials per condition (default: 3; use 1 for quick smoke test)
 #   --effort <level>           Optional --effort passed to agy
+#   --swarm                    Invoke Antigravity native /swarm (prepends "/swarm " and
+#                              defaults --print-timeout 0 unless overridden)
+#   --print-timeout <dur>      Optional --print-timeout passed to agy (e.g. 0, 25m, 45m)
 #   --base-ref <ref>           Git base ref (default: main)
-#   --out-dir <dir>            Output root (default: /tmp/bench-<suite>-orchestrator-<stamp>)
+#   --out-dir <dir>            Output root (default: /tmp/bench-<suite>-orchestrator[-swarm]-<stamp>)
 #   --clean-gemini-dup         Temporarily move ~/.gemini/GEMINI.md and ~/.gemini/skills
 #                              aside during agent-trunk runs (auto-restored via trap)
 #                              to eliminate --target gemini duplicate rule loading
@@ -34,47 +37,73 @@ BASELINE_MODEL=""
 PROFILES_CSV="vanilla,agent-trunk"
 TRIALS=3
 EFFORT=""
+SWARM=0
+PRINT_TIMEOUT=""
 BASE_REF="main"
 OUT_ROOT=""
 CLEAN_GEMINI_DUP=0
 DRY_RUN=0
 
 usage() {
-  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+require_val() {
+  if [ "$#" -lt 2 ] || [ -z "${2:-}" ] || [[ "${2:-}" == --* ]]; then
+    echo "Error: $1 requires a non-empty value." >&2
+    exit 2
+  fi
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --suite)
-      SUITE="${2:-}"
+      require_val "$@"
+      SUITE="$2"
       shift 2
       ;;
     --model)
-      ORCH_MODEL="${2:-}"
+      require_val "$@"
+      ORCH_MODEL="$2"
       shift 2
       ;;
     --compare-baseline)
-      BASELINE_MODEL="${2:-}"
+      require_val "$@"
+      BASELINE_MODEL="$2"
       shift 2
       ;;
     --profiles)
-      PROFILES_CSV="${2:-}"
+      require_val "$@"
+      PROFILES_CSV="$2"
       shift 2
       ;;
     --trials)
-      TRIALS="${2:-3}"
+      require_val "$@"
+      TRIALS="$2"
       shift 2
       ;;
     --effort)
-      EFFORT="${2:-}"
+      require_val "$@"
+      EFFORT="$2"
+      shift 2
+      ;;
+    --swarm)
+      SWARM=1
+      shift
+      ;;
+    --print-timeout)
+      require_val "$@"
+      PRINT_TIMEOUT="$2"
       shift 2
       ;;
     --base-ref)
-      BASE_REF="${2:-main}"
+      require_val "$@"
+      BASE_REF="$2"
       shift 2
       ;;
     --out-dir)
-      OUT_ROOT="${2:-}"
+      require_val "$@"
+      OUT_ROOT="$2"
       shift 2
       ;;
     --clean-gemini-dup)
@@ -119,15 +148,21 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 RUN_STAMP="$(date +%Y%m%d-%H%M%S)"
 SUITE_SLUG="v2"
 SUB_JSONL_NAME="runs-v2.jsonl"
-REPORT_TITLE="Antigravity Orchestrator × agent-trunk Sequence v2 Report"
+MODE_TITLE="Orchestrator"
+OUT_MODE_SLUG="orchestrator"
+if [ "$SWARM" -eq 1 ]; then
+  MODE_TITLE="Swarm"
+  OUT_MODE_SLUG="swarm"
+fi
+REPORT_TITLE="Antigravity ${MODE_TITLE} × agent-trunk Sequence v2 Report"
 if [ "$SUITE" = "track-d" ]; then
   SUITE_SLUG="track-d"
   SUB_JSONL_NAME="runs-track-d.jsonl"
-  REPORT_TITLE="Antigravity Orchestrator × agent-trunk Track D (Legacy Cohort Migration) Report"
+  REPORT_TITLE="Antigravity ${MODE_TITLE} × agent-trunk Track D (Legacy Cohort Migration) Report"
 fi
 
 if [ -z "$OUT_ROOT" ]; then
-  OUT_ROOT="/tmp/bench-${SUITE_SLUG}-orchestrator-${RUN_STAMP}"
+  OUT_ROOT="/tmp/bench-${SUITE_SLUG}-${OUT_MODE_SLUG}-${RUN_STAMP}"
 fi
 mkdir -p "$OUT_ROOT"
 
@@ -155,13 +190,15 @@ fi
 
 # Capture environment & CLI model catalog snapshot
 {
-  echo "# Antigravity Orchestrator Benchmark Environment Snapshot"
+  echo "# Antigravity ${MODE_TITLE} Benchmark Environment Snapshot"
   echo "Timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "Suite:     $SUITE"
   echo "Repo:      $REPO_ROOT (base-ref: $BASE_REF, HEAD: $(git -C "$REPO_ROOT" rev-parse --short HEAD))"
   echo "Models:    ${MODELS_TO_RUN[*]}"
   echo "Profiles:  ${PROFILES[*]}"
   echo "Trials:    $TRIALS"
+  echo "Swarm:     $SWARM"
+  echo "Timeout:   ${PRINT_TIMEOUT:-<default>}"
   echo "Effort:    ${EFFORT:-<default>}"
   echo "CleanDup:  $CLEAN_GEMINI_DUP"
   echo ""
@@ -246,13 +283,23 @@ if [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 JSONL_FILES=()
+SWARM_PREFIX=""
+if [ "$SWARM" -eq 1 ]; then
+  SWARM_PREFIX="swarm-"
+fi
 for model in "${MODELS_TO_RUN[@]}"; do
   model_slug="$(printf '%s' "$model" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
   for profile in "${PROFILES[@]}"; do
-    sub_dir="${OUT_ROOT}/${profile}-${model_slug}"
+    sub_dir="${OUT_ROOT}/${SWARM_PREFIX}${profile}-${model_slug}"
     cmd=(bash "$REPO_ROOT/bench/run-agy-sequence-v2.sh" "$profile" "$model" "$BASE_REF" --suite "$SUITE" --trials "$TRIALS" --out-dir "$sub_dir")
     if [ -n "$EFFORT" ]; then
       cmd+=(--effort "$EFFORT")
+    fi
+    if [ "$SWARM" -eq 1 ]; then
+      cmd+=(--swarm)
+    fi
+    if [ -n "$PRINT_TIMEOUT" ]; then
+      cmd+=(--print-timeout "$PRINT_TIMEOUT")
     fi
     if [ "$profile" != "agent-trunk" ]; then
       cmd+=(--isolate-global)
@@ -261,7 +308,7 @@ for model in "${MODELS_TO_RUN[@]}"; do
     fi
 
     echo ""
-    echo "=== [orchestrator-bench] suite=${SUITE} | profile=${profile} | model=${model} | trials=${TRIALS} ==="
+    echo "=== [${OUT_MODE_SLUG}-bench] suite=${SUITE} | profile=${profile} | model=${model} | swarm=${SWARM} | trials=${TRIALS} ==="
     printf '[cmd] '
     printf '%q ' "${cmd[@]}"
     printf '\n'
@@ -277,13 +324,13 @@ done
 
 if [ "$DRY_RUN" -eq 1 ]; then
   echo ""
-  echo "[orchestrator-bench] --dry-run complete. No benchmark trials executed."
+  echo "[${OUT_MODE_SLUG}-bench] --dry-run complete. No benchmark trials executed."
   echo "Snapshot: $ENV_SNAPSHOT"
   exit 0
 fi
 
 : > "$COMBINED_JSONL"
-for jf in "${JSONL_FILES[@]}"; do
+for jf in ${JSONL_FILES[@]+"${JSONL_FILES[@]}"}; do
   cat "$jf" >> "$COMBINED_JSONL"
 done
 
@@ -294,6 +341,7 @@ done
   echo "- Run Stamp: \`${RUN_STAMP}\`"
   echo "- Models: \`${MODELS_TO_RUN[*]}\`"
   echo "- Profiles: \`${PROFILES[*]}\`"
+  echo "- Swarm Mode: \`${SWARM}\`"
   echo "- Trials per condition: \`${TRIALS}\`"
   echo "- Clean Gemini Duplicate Rules: \`${CLEAN_GEMINI_DUP}\`"
   echo "- Environment Snapshot: \`${ENV_SNAPSHOT}\`"
