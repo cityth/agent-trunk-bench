@@ -127,8 +127,10 @@ node bench/verify-harness.mjs
 | **Antigravity Cloud Live on Suite 1 (18 PRs)** | `runs-v2-antigravity.jsonl` | Committed |
 | **Study 2 — Orchestrator on Suite 1 Pre-Slimming (18 PRs)** | `orchestrator-neon-{vanilla,agent-trunk}.jsonl` | Committed |
 | **Study 2 — Suite 2 (`track-d`) & Slimmed Runs (36 PRs)** | `orchestrator-neon-track-d-{vanilla,pre-slimming,slimmed}.jsonl`, `orchestrator-neon-v2-slimmed.jsonl` | Committed |
+| **Study 3 — Suite 2 Orchestrator vs. `/swarm` (21 new PRs + 18 baseline)** | `orchestrator-neon-track-d-swarm-{vanilla,agent-trunk}.jsonl`, `gemini-4-neon-high-track-d-swarm-agent-trunk.jsonl` | Committed |
 
-To import new `/tmp/bench-*` runs from a local machine (validating JSON schema & path cleanliness and running `check-regression.mjs` automatically):
+To import new `/tmp/bench-*` runs from a local machine (validating JSON schema & path cleanliness and running `check-regression.mjs` or Swarm trial renumbering automatically):
 ```bash
 bash bench/import-local-runs.sh
+bash bench/import-local-runs.sh --swarm-only
 ```
