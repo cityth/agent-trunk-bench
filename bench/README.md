@@ -71,8 +71,19 @@ bash bench/run-bench.sh --host agy --suite suite-1 --profile agent-trunk --model
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-1 --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --model gemini-pro-orchestrator-neon --trials 3 --clean-gemini-dup
 
+# 4. Antigravity Native /swarm (Orchestrator+Swarm vanilla/agent-trunk & fixed-model+Swarm; defaults --print-timeout 0 + /usage snapshots)
+# 4a. Orchestrator + /swarm (vanilla only, N=1 pilot)
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --profiles vanilla --trials 1 --clean-gemini-dup
+# 4b. Orchestrator + /swarm (vanilla vs agent-trunk paired, N=1 pilot)
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --profiles vanilla,agent-trunk --trials 1 --clean-gemini-dup
+# 4c. Fixed model (e.g. Neon) + /swarm + agent-trunk
+bash bench/run-bench.sh --host agy --swarm --suite suite-2 --profile agent-trunk --model gemini-4-neon-high --trials 1 --clean-gemini-dup
+# 4d. Side-by-side Orchestrator+/swarm vs Fixed-model+/swarm in one run
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --model gemini-pro-orchestrator-neon --compare-baseline gemini-4-neon-high --profiles vanilla,agent-trunk --trials 1 --clean-gemini-dup
+
 # Dry-run check (prints resolved command or snapshots agy environment without running PRs)
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --dry-run
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --trials 1 --clean-gemini-dup --dry-run
 ```
 
 *(Underlying host scripts `run-claude-sequence-v2.sh`, `run-agy-sequence-v2.sh`, and `run-agy-orchestrator-bench.sh` remain directly callable for backward compatibility.)*
@@ -116,8 +127,10 @@ node bench/verify-harness.mjs
 | **Antigravity Cloud Live on Suite 1 (18 PRs)** | `runs-v2-antigravity.jsonl` | Committed |
 | **Study 2 — Orchestrator on Suite 1 Pre-Slimming (18 PRs)** | `orchestrator-neon-{vanilla,agent-trunk}.jsonl` | Committed |
 | **Study 2 — Suite 2 (`track-d`) & Slimmed Runs (36 PRs)** | `orchestrator-neon-track-d-{vanilla,pre-slimming,slimmed}.jsonl`, `orchestrator-neon-v2-slimmed.jsonl` | Committed |
+| **Study 3 — Suite 2 Orchestrator vs. `/swarm` (21 new PRs + 18 baseline)** | `orchestrator-neon-track-d-swarm-{vanilla,agent-trunk}.jsonl`, `gemini-4-neon-high-track-d-swarm-agent-trunk.jsonl` | Committed |
 
-To import new `/tmp/bench-*` runs from a local machine (validating JSON schema & path cleanliness and running `check-regression.mjs` automatically):
+To import new `/tmp/bench-*` runs from a local machine (validating JSON schema & path cleanliness and running `check-regression.mjs` or Swarm trial renumbering automatically):
 ```bash
 bash bench/import-local-runs.sh
+bash bench/import-local-runs.sh --swarm-only
 ```

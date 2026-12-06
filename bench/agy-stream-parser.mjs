@@ -35,7 +35,7 @@ const READ_TOOLS = new Set([
   "Glob",
 ]);
 
-const SUBAGENT_TOOL_RE = /(?:subagent|invoke_subagent|spawn_agent|task|agent_task|run_agent)/i;
+const SUBAGENT_TOOL_RE = /(?:subagent|invoke_subagent|spawn_agent|agent_task|run_agent|^task$)/i;
 
 function pickModelString(...candidates) {
   for (const val of candidates) {
@@ -250,6 +250,229 @@ function extractToolSubagentCalls(su, currentModel, streamLabel) {
   return calls;
 }
 
+function tryParseJsonLoose(text) {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Also handle NDJSON or embedded JSON blocks in tool output
+    const items = [];
+    for (const line of trimmed.split("\n")) {
+      const t = line.trim();
+      if (!t || (t[0] !== "{" && t[0] !== "[")) continue;
+      try {
+        items.push(JSON.parse(t));
+      } catch {
+        // ignore non-JSON lines
+      }
+    }
+    return items.length > 0 ? items : null;
+  }
+}
+
+const SYMBOLIC_WORKSPACES = new Set(["inherit", "share", "branch"]);
+
+function sanitizeWorkspaceMode(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (SYMBOLIC_WORKSPACES.has(lower)) return lower;
+  return "custom";
+}
+
+function sanitizeConversationId(raw) {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/[.,;:)\]]+$/, "");
+  if (!cleaned) return null;
+  if (
+    cleaned.startsWith("/") ||
+    cleaned.startsWith("~") ||
+    cleaned.startsWith("file://") ||
+    cleaned.includes("\\") ||
+    /(?:^|\/)(?:Users|home|var|tmp)\//.test(cleaned) ||
+    /^[A-Za-z]:/.test(cleaned)
+  ) {
+    return null;
+  }
+  return /^[A-Za-z0-9][A-Za-z0-9_/-]{7,}$/.test(cleaned) ? cleaned : null;
+}
+
+function isCoordinatorName(name) {
+  return typeof name === "string" && /^coordinator(?:$|[-_])/i.test(name.trim());
+}
+
+function extractSwarmEntriesFromOutput(outputRaw) {
+  const entries = [];
+  const parsed = tryParseJsonLoose(outputRaw);
+  const visit = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    const name = typeof node.name === "string" ? node.name : typeof node.role === "string" ? node.role : null;
+    const rawConvId =
+      typeof node.conversationId === "string"
+        ? node.conversationId
+        : typeof node.conversation_id === "string"
+          ? node.conversation_id
+          : null;
+    const convId = sanitizeConversationId(rawConvId);
+    const transcript =
+      typeof node.transcript === "string"
+        ? node.transcript
+        : typeof node.log_uri === "string"
+          ? node.log_uri
+          : typeof node.transcript_uri === "string"
+            ? node.transcript_uri
+            : null;
+    const model = pickModelString(node.model, node.actual_model, node.resolved_model);
+    const workspace = sanitizeWorkspaceMode(node.workspace);
+    if (convId || transcript || (name && (model || node.state))) {
+      entries.push({ name, conversationId: convId, transcript, model, workspace });
+    }
+    for (const key of ["workers", "members", "roster", "subagents", "data", "result"]) {
+      if (node[key] && typeof node[key] === "object") visit(node[key]);
+    }
+  };
+  if (parsed) {
+    visit(parsed);
+  }
+  if (entries.length === 0 && typeof outputRaw === "string" && outputRaw) {
+    const convMatches = [...outputRaw.matchAll(/(?:conversation[_-]?id|conversationId)["':=\s]+([A-Za-z0-9_/-]{8,})/gi)]
+      .map((m) => sanitizeConversationId(m[1]))
+      .filter(Boolean);
+    const transcriptMatches = [...outputRaw.matchAll(/(?:file:\/\/[^\s"'<>]+transcript\.jsonl|\/[^\s"'<>]+transcript\.jsonl)/g)]
+      .map((m) => m[0]);
+    const count = Math.max(convMatches.length, transcriptMatches.length);
+    for (let i = 0; i < count; i += 1) {
+      entries.push({
+        name: null,
+        conversationId: convMatches[i] ?? null,
+        transcript: transcriptMatches[i] ?? null,
+        model: null,
+        workspace: null,
+      });
+    }
+  }
+  return entries;
+}
+
+function collectSwarmToolCall(su, currentModel, streamLabel, swarmState, parentConvId = null) {
+  const toolName = su.tool_name ?? su.tool_info?.name ?? "";
+  if (toolName !== "swarm") return;
+
+  const params = su.tool_info?.parameters ?? su.tool_info?.args ?? su.parameters ?? {};
+  const outputRaw = su.tool_info?.output ?? su.output ?? "";
+  const action = String(params.action ?? "unknown").toLowerCase();
+
+  swarmState.toolCalls += 1;
+  swarmState.actions[action] = (swarmState.actions[action] ?? 0) + 1;
+
+  const upsertWorker = (patch, { isNewSpawn = false } = {}) => {
+    let existing = null;
+    if (patch.conversationId) {
+      existing = swarmState.workers.find((w) => w.conversationId && w.conversationId === patch.conversationId);
+    }
+    if (!existing && !isNewSpawn && patch.name) {
+      if (patch.conversationId) {
+        // Only merge by name when the existing slot has not yet been bound to a different conversationId
+        existing = swarmState.workers.find((w) => w.name === patch.name && !w.conversationId);
+      } else {
+        existing = swarmState.workers.find(
+          (w) => w.name === patch.name && (!patch.transcript || !w.transcript || w.transcript === patch.transcript),
+        );
+      }
+    }
+    if (
+      !existing &&
+      !isNewSpawn &&
+      swarmState.workers.length === 1 &&
+      !patch.name &&
+      patch.conversationId &&
+      !swarmState.workers[0].conversationId
+    ) {
+      existing = swarmState.workers[0];
+    }
+    if (existing) {
+      if (patch.name && !existing.name) existing.name = patch.name;
+      if (patch.conversationId && !existing.conversationId) existing.conversationId = patch.conversationId;
+      if (patch.transcript && !existing.transcript) existing.transcript = patch.transcript;
+      if (patch.requestedModel && existing.requestedModel === "inherit") existing.requestedModel = patch.requestedModel;
+      if (patch.workspace && existing.workspace === "inherit") existing.workspace = patch.workspace;
+      if (patch.reportedModel && !existing.reportedModel) existing.reportedModel = patch.reportedModel;
+      return existing;
+    }
+    const created = {
+      stream: streamLabel,
+      name: patch.name ?? `worker-${swarmState.workers.length + 1}`,
+      requestedModel: patch.requestedModel ?? "inherit",
+      reportedModel: patch.reportedModel ?? null,
+      workspace: patch.workspace ?? "inherit",
+      conversationId: patch.conversationId ?? null,
+      transcript: patch.transcript ?? null,
+      parentModel: currentModel ?? null,
+    };
+    swarmState.workers.push(created);
+    return created;
+  };
+
+  const parentTranscriptPath = parentConvId ? resolveTranscriptPath(parentConvId) : null;
+  const outEntries = extractSwarmEntriesFromOutput(outputRaw).filter((e) => {
+    if (isCoordinatorName(e.name)) return false;
+    if (parentConvId && e.conversationId && e.conversationId === parentConvId) return false;
+    if (parentTranscriptPath) {
+      const entryPath = resolveTranscriptPath(e.conversationId, e.transcript);
+      if (entryPath && entryPath === parentTranscriptPath) return false;
+    }
+    return true;
+  });
+
+  if (action === "add") {
+    const baseName = typeof params.name === "string" && params.name.trim() ? params.name.trim() : "worker";
+    const shardCount = Array.isArray(params.tasks) && params.tasks.length > 0
+      ? params.tasks.length
+      : Number(params.n ?? 1) > 1
+        ? Number(params.n)
+        : 1;
+    const requestedModel = pickModelString(params.model) ?? "inherit";
+    const workspace = sanitizeWorkspaceMode(params.workspace) ?? "inherit";
+
+    const names = shardCount > 1
+      ? Array.from({ length: shardCount }, (_, idx) => `${baseName}-${idx + 1}`)
+      : [baseName];
+
+    for (let i = 0; i < names.length; i += 1) {
+      const matched = outEntries.find((e) => e.name === names[i]) ?? outEntries[i] ?? {};
+      upsertWorker(
+        {
+          name: names[i],
+          requestedModel,
+          workspace: matched.workspace ?? workspace,
+          conversationId: matched.conversationId ?? null,
+          transcript: matched.transcript ?? null,
+          reportedModel: matched.model ?? null,
+        },
+        { isNewSpawn: true },
+      );
+    }
+  } else {
+    for (const e of outEntries) {
+      upsertWorker({
+        name: e.name,
+        requestedModel: action === "model" ? pickModelString(params.model) ?? undefined : undefined,
+        workspace: e.workspace ?? undefined,
+        conversationId: e.conversationId,
+        transcript: e.transcript,
+        reportedModel: e.model,
+      });
+    }
+  }
+}
+
 function mergeResultModelUsage(breakdown, fileResult) {
   const usageMaps = [
     fileResult.model_usage,
@@ -307,6 +530,11 @@ export function parseAgyStreamList(pathsInput) {
   const parentTranscriptBreakdowns = new Map();
   const seenSubagentKeys = new Set();
   const streamFallbackBreakdown = {};
+  const swarmState = {
+    toolCalls: 0,
+    actions: {},
+    workers: [],
+  };
 
   for (const path of paths) {
     const text = readFileSync(path, "utf8");
@@ -362,6 +590,9 @@ export function parseAgyStreamList(pathsInput) {
           if (su.step_type === "tool" && su.tool_name) {
             sum.numTurns += 1;
             if (READ_TOOLS.has(su.tool_name)) sum.filesRead += 1;
+            if (su.tool_name === "swarm") {
+              collectSwarmToolCall(su, stepModel, label, swarmState, convId);
+            }
             const subs = extractToolSubagentCalls(su, stepModel, label);
             for (const c of subs) {
               fileSubagents.push(c);
@@ -452,6 +683,98 @@ export function parseAgyStreamList(pathsInput) {
     });
   }
 
+  // Resolve Swarm worker transcripts once (deduplicated across add/status/kill and subagent_info)
+  if (swarmState.toolCalls > 0) {
+    const workerModelBreakdown = {};
+    const seenWorkerConvIds = new Set();
+    const seenWorkerPaths = new Set();
+    const parentConvIds = new Set(parentTranscriptBreakdowns.keys());
+    const parentTranscriptPaths = new Set(
+      [...parentConvIds].map((id) => resolveTranscriptPath(id)).filter(Boolean),
+    );
+    const existingSubagentConvIds = new Set(
+      sum.subagentCalls.map((c) => c.conversationId).filter(Boolean),
+    );
+    const survivingWorkspaces = new Set();
+    let workersSpawned = 0;
+
+    for (const w of swarmState.workers) {
+      if (isCoordinatorName(w.name)) continue;
+      if (w.conversationId && parentConvIds.has(w.conversationId)) continue;
+      const tPath = resolveTranscriptPath(w.conversationId, w.transcript);
+      if (tPath && parentTranscriptPaths.has(tPath)) continue;
+
+      const alreadyCountedConv = Boolean(w.conversationId && seenWorkerConvIds.has(w.conversationId));
+      const alreadyCountedPath = Boolean(tPath && seenWorkerPaths.has(tPath));
+      if (alreadyCountedConv || alreadyCountedPath) continue;
+
+      if (w.conversationId) seenWorkerConvIds.add(w.conversationId);
+      if (tPath) seenWorkerPaths.add(tPath);
+
+      workersSpawned += 1;
+      const safeWorkspace = sanitizeWorkspaceMode(w.workspace) ?? "inherit";
+      survivingWorkspaces.add(safeWorkspace);
+
+      const tStats = parseAgyTranscript(tPath);
+      if (tStats) {
+        for (const [mName, stats] of Object.entries(tStats.breakdown)) {
+          const target = ensureBucket(workerModelBreakdown, mName);
+          target.steps += stats.steps;
+          target.inputTokens += stats.inputTokens;
+          target.cacheReadTokens += stats.cacheReadTokens;
+          target.outputTokens += stats.outputTokens;
+          target.thinkingTokens += stats.thinkingTokens;
+        }
+      }
+
+      if (w.conversationId && existingSubagentConvIds.has(w.conversationId)) {
+        continue;
+      }
+
+      const observedModel = tStats
+        ? tStats.models.join(", ")
+        : w.reportedModel ?? (w.parentModel ? `unreported (parent: ${w.parentModel})` : "unspecified");
+      const subTotals = tStats
+        ? Object.values(tStats.breakdown).reduce(
+            (acc, s) => ({
+              steps: acc.steps + s.steps,
+              inputTokens: acc.inputTokens + s.inputTokens,
+              cacheReadTokens: acc.cacheReadTokens + s.cacheReadTokens,
+              outputTokens: acc.outputTokens + s.outputTokens,
+            }),
+            { steps: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+          )
+        : null;
+
+      sum.subagentCalls.push({
+        stream: w.stream,
+        toolName: "swarm",
+        role: w.name,
+        typeName: "swarm-worker",
+        workspace: safeWorkspace,
+        conversationId: w.conversationId,
+        requestedModel: w.requestedModel,
+        actualModel: observedModel,
+        ...(subTotals
+          ? {
+              steps: subTotals.steps,
+              inputTokens: subTotals.inputTokens,
+              cacheReadTokens: subTotals.cacheReadTokens,
+              outputTokens: subTotals.outputTokens,
+            }
+          : {}),
+      });
+    }
+
+    sum.swarmSummary = {
+      toolCalls: swarmState.toolCalls,
+      actions: swarmState.actions,
+      workersSpawned,
+      workspaces: [...survivingWorkspaces].sort(),
+      ...(Object.keys(workerModelBreakdown).length > 0 ? { workerModelBreakdown } : {}),
+    };
+  }
+
   // Prefer deduplicated parent transcript.jsonl breakdown whenever available (exact child models!)
   let hasParentTranscript = false;
   for (const tStats of parentTranscriptBreakdowns.values()) {
@@ -507,6 +830,30 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     );
   }
 
+  if (res.swarmSummary) {
+    const sw = res.swarmSummary;
+    const actionStr = Object.entries(sw.actions)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(", ");
+    console.log("\n## Swarm Activity & Worker Model Breakdown\n");
+    console.log(
+      `- Swarm tool calls: ${sw.toolCalls} (${actionStr}) | Workers spawned: ${sw.workersSpawned} | Workspaces: ${sw.workspaces.join(", ") || "inherit"}`,
+    );
+    if (sw.workerModelBreakdown && Object.keys(sw.workerModelBreakdown).length > 0) {
+      const wSteps = Object.values(sw.workerModelBreakdown).reduce((a, b) => a + b.steps, 0);
+      const wOut = Object.values(sw.workerModelBreakdown).reduce((a, b) => a + b.outputTokens, 0);
+      console.log("\n| Worker Actual Model | Steps (% share) | Fresh Input | Cache Read | Output (% share) | Thinking |");
+      console.log("| --- | ---: | ---: | ---: | ---: | ---: |");
+      for (const [m, s] of Object.entries(sw.workerModelBreakdown).sort((a, b) => b[1].outputTokens - a[1].outputTokens)) {
+        const stepPct = wSteps > 0 ? ((s.steps / wSteps) * 100).toFixed(1) : "0.0";
+        const outPct = wOut > 0 ? ((s.outputTokens / wOut) * 100).toFixed(1) : "0.0";
+        console.log(
+          `| \`${m}\` | ${s.steps} (${stepPct}%) | ${s.inputTokens.toLocaleString("en-US")} | ${s.cacheReadTokens.toLocaleString("en-US")} | ${s.outputTokens.toLocaleString("en-US")} (${outPct}%) | ${s.thinkingTokens.toLocaleString("en-US")} |`,
+        );
+      }
+    }
+  }
+
   console.log("\n## Per-Conversation Model Handoff Timeline\n");
   const shownConvs = new Set();
   for (const st of res.perStream) {
@@ -517,7 +864,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
 
   if (res.subagentCalls.length > 0) {
-    console.log("\n## Subagent / Audit Dispatches\n");
+    console.log("\n## Subagent / Swarm Worker Dispatches\n");
     console.log("| Stream | Role | Type | Observed Model | Steps | Fresh Input | Cache Read | Output |");
     console.log("| --- | --- | --- | --- | ---: | ---: | ---: | ---: |");
     for (const c of res.subagentCalls) {

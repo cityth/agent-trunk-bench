@@ -325,6 +325,7 @@ const task = args.task;
 const mode = args.mode;
 const host = args.host ?? "antigravity";
 const model = args.model ?? "unknown";
+const swarm = Boolean(args.swarm);
 const baseRef = args["base-ref"] ?? "HEAD~1";
 const frozenBaseRef = args["frozen-base-ref"] ?? baseRef;
 const trial = Number(args.trial ?? 1);
@@ -332,7 +333,7 @@ const trial = Number(args.trial ?? 1);
 if (!task || !mode) {
   console.error(
     "Usage: node bench/record-run.mjs --task <pr0..pr4|task1..task3|v2-pr1..v2-pr3|track-d-pr1..track-d-pr3> --mode <vanilla|heavy|agent-trunk> " +
-      "[--trial 1] [--host antigravity|antigravity-cli|claude-code] [--model <name>] [--base-ref HEAD~1] [--frozen-base-ref <ref>] [--turn1-ref <ref>] " +
+      "[--trial 1] [--host antigravity|antigravity-cli|claude-code] [--model <name>] [--swarm] [--base-ref HEAD~1] [--frozen-base-ref <ref>] [--turn1-ref <ref>] " +
       "[--rework 0] [--rework-churn 0] [--files-read N] [--tool-calls N] [--transcript path.jsonl] " +
       "[--turn1-passed N] [--turn1-total N] [--defects-caught N] " +
       "[--claude-json a.json[,b.json] | --agy-stream a.ndjson[,b.ndjson] | --input N --cache-read N --output N --thinking N --cost 0.12 --seconds 45] " +
@@ -389,13 +390,14 @@ const ioStr =
   filesRead !== null || toolCalls !== null
     ? `${gross.grossAdded} LOC (${grossKb} KB) / R:${filesRead ?? "-"} T:${toolCalls ?? "-"}`
     : `${gross.grossAdded} LOC (${grossKb} KB)`;
+const displayModel = swarm ? `${model} (+/swarm)` : model;
 
 const row = isV2
-  ? `| ${date} | T${trial} | ${task} | ${mode} | ${host} | ${model} | ` +
+  ? `| ${date} | T${trial} | ${task} | ${mode} | ${host} | ${displayModel} | ` +
     `${totalInput.toLocaleString("en-US")} (fresh ${metrics.input.toLocaleString("en-US")} / cache ${metrics.cacheRead.toLocaleString("en-US")}) | ` +
     `${metrics.output.toLocaleString("en-US")} | $${metrics.costUsd.toFixed(4)} | ${metrics.seconds}s | ${rework} | ${reworkChurn} | ` +
     `${ioStr} | ${bloat.files}f (+${bloat.srcAdded} src / +${bloat.testAdded} test, ${ratioStr}) | ${grade.label} |`
-  : `| ${date} | ${task} | ${mode} | ${host} | ${model} | ` +
+  : `| ${date} | ${task} | ${mode} | ${host} | ${displayModel} | ` +
     `${totalInput.toLocaleString("en-US")} (fresh ${metrics.input.toLocaleString("en-US")} / cache ${metrics.cacheRead.toLocaleString("en-US")}) | ` +
     `${metrics.output.toLocaleString("en-US")} | $${metrics.costUsd.toFixed(4)} | ${metrics.seconds}s | ${rework} | ` +
     `${bloat.files}f (+${bloat.srcAdded} src / +${bloat.testAdded} test / +${bloat.docsAdded} docs) | ${grade.label} |`;
@@ -422,6 +424,7 @@ if (args["jsonl-out"]) {
     mode,
     host,
     model,
+    ...(swarm ? { swarm: true } : {}),
     inputTokens: totalInput,
     freshInputTokens: metrics.input,
     cacheReadTokens: metrics.cacheRead,
@@ -457,6 +460,9 @@ if (args["jsonl-out"]) {
   }
   if (Array.isArray(metrics.subagentCalls) && metrics.subagentCalls.length > 0) {
     record.subagentCalls = metrics.subagentCalls;
+  }
+  if (metrics.swarmSummary) {
+    record.swarmSummary = metrics.swarmSummary;
   }
   appendFileSync(args["jsonl-out"], `${JSON.stringify(record)}\n`, "utf8");
   console.log(`Appended JSONL record to ${args["jsonl-out"]}`);

@@ -86,7 +86,26 @@ agent-trunk-bench/
 
 ---
 
-## 4. クイックスタート ＆ `~/.gemini/` 同居衝突の罠（物理隔離）
+## 4. 実測③：Antigravity Orchestrator vs. `/swarm`（Suite 2・計 39 PR）
+
+続いて、実行側（動的モデルルーター `Orchestrator`）と指示・編成側（共有ボード並列 `/swarm`）を **Suite 2（新旧システム段階移行・各 `N = 3`）** で 2×2 横並び比較し、さらに固定モデル（`gemini-4-neon-high`）+ `/swarm` の対照実験（`N = 1`）も計測しました。
+詳細レポート：**[`bench/results-track-d-swarm.ja.md`](./bench/results-track-d-swarm.ja.md)**（[English](./bench/results-track-d-swarm.md)）
+
+| 条件（Suite 2・3 PR 合計の 1 試行平均） | `N` | PR 一発合格（項目） | 手戻り | Gross LOC | テスト倍率 | 総 Input（親+ﾜｰｶｰ/監査） | 所要時間 |
+| :--- | :---: | :---: | :---: | ---: | :---: | ---: | ---: |
+| **Orchestrator（素）** | 3 | 3/9 (`92.3%`) | 2.00 | 3,784 | `3.96x` | 6.25M | 6,536s *(正常: 2,957s)* |
+| **Orchestrator + `agent-trunk`** | 3 | **9/9 (`100%`)** | **0.00** | **2,250** | **`2.04x`** | **7.44M** *(親 4.60M)* | **1,786s (29.8分)** |
+| **Orchestrator + `/swarm`（素）** | 3 | **2/9 (`87.2%`)** | **2.67** | **7,221** | **`5.38x`** | **27.48M** *(親 7.06M + ﾜｰｶｰ 20.42M)* | **3,436s (57.3分)** |
+| **Orchestrator + `/swarm` + `agent-trunk`** | 3 | **9/9 (`100%`)** | **0.00** | 3,022 | `2.97x` | **13.11M** *(親 5.92M + ﾜｰｶｰ/監査 7.19M)* | **2,001s (33.4分)** |
+| **固定 `Neon` + `/swarm` + `agent-trunk`** *(対照)* | 1 | **3/3 (`100%`)** | **0.00** | 3,168 | `3.74x` | 13.96M *(親 5.91M + ﾜｰｶｰ 8.06M)* | 2,568s (42.8分) |
+
+- **素の `/swarm` は直列・制約あり実務で全指標悪化**：一発合格 `2/9`（`87.2%`）・テスト `5.38x`・総 Input `27.48M`・`57.3` 分。一方、`agent-trunk` を足すだけで一発合格 **`9/9 (100%)`・Gross `-58.1%`・総 Input `-52.3%`・所要時間 `-41.8%`** に改善。
+- **18/18 PR で 100% 一致した裏側挙動**：素の `Orchestrator + /swarm` は 6/9 PR で親が `Neon` に張り付いたまま `/swarm` を起動したためワーカーの **70.7% が `Neon`** を消費。`agent-trunk` ありは 9/9 PR で Stage 1 後に `Hydrogen` へ降りたため、`inherit` ワーカーは **100% `Hydrogen`**（＋T3 で `claude-opus-5-5-high` 監査役を自律召喚）に収束しました。
+- **日常の直列改修では単体 `Orchestrator + agent-trunk` が依然最速・最安・最簡潔**（29.8 分 / `2.04x` / 総 Input `7.44M`）。
+
+---
+
+## 5. クイックスタート ＆ `~/.gemini/` 同居衝突の罠（物理隔離）
 
 ```bash
 npm ci
@@ -99,6 +118,7 @@ npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --pre
 
 # 統合 CLI による自動ベンチマーク実行（--dry-run プレビュー）
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-dup --dry-run
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --trials 1 --clean-gemini-dup --dry-run
 ```
 
 > **実測で判明した重要な罠：Gemini CLI × Antigravity の非対称な `~/.gemini/` コンタミ（3 パターン）**
@@ -109,7 +129,7 @@ bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-d
 
 ---
 
-## 5. ドキュメント・スクリプト索引
+## 6. ドキュメント・スクリプト索引
 
 ### シナリオ・採点基準
 - **Suite 1 — 素直な機能追加**: [依頼プロンプト (日本語)](./bench/sequence-v2/rough-sequence-v2.ja.md) · [English](./bench/sequence-v2/rough-sequence-v2.md) · [固定 PO 回答カード](./bench/sequence-v2/simulated-po.md)
@@ -119,6 +139,7 @@ bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-d
 - **実測① — 単体 3 フロンティアモデル比較（Suite 1・54 PR）**: [日本語](./bench/results-v2-cross-model.ja.md) · [English](./bench/results-v2-cross-model.md)
 - **実測② — Antigravity Orchestrator × Suite 1（18 PR）**: [日本語](./bench/results-v2-orchestrator.ja.md) · [English](./bench/results-v2-orchestrator.md)
 - **実測② — Suite 2 新旧システム移行 ＆ スリム化前後比較（36 PR）**: [日本語（スリム化前ベースライン）](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [日本語（スリム化前後比較）](./bench/results-step2-economy-subtraction.ja.md) · [English 統合版](./bench/results-step2-economy-subtraction.md)
+- **実測③ — Antigravity Orchestrator vs. `/swarm`（Suite 2・39 PR）**: [日本語](./bench/results-track-d-swarm.ja.md) · [English](./bench/results-track-d-swarm.md)
 - **補足・初期キャリブレーション**: [Antigravity Cloud ライブ計測（18 PR）](./bench/results-v2-antigravity-live.md) · [初期マルチエージェント `heavy` 比較（4 PR）](./bench/results-antigravity-live.md)
 
 ### 自動実行ランナー・生データ取込・ログ解析・退行ゲート

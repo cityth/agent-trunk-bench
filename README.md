@@ -86,7 +86,26 @@ Full reports: **[`bench/results-v2-orchestrator.md`](./bench/results-v2-orchestr
 
 ---
 
-## 4. Quickstart & Global-Config Isolation (`~/.gemini/` Collision Trap)
+## 4. Study 3 — Antigravity Orchestrator vs. `/swarm` on Suite 2 (39 PRs)
+
+Next, we ran a controlled `2 × 2 × N = 3` comparison on **Suite 2 (Legacy System Migration)** pitting execution-side routing (`Orchestrator`) against coordination-side parallelism (`/swarm`), plus a fixed-`Neon` `/swarm` control (`N = 1`).
+Full report: **[`bench/results-track-d-swarm.md`](./bench/results-track-d-swarm.md)** ([日本語](./bench/results-track-d-swarm.ja.md))
+
+| Condition (Suite 2, Mean per 3-PR Trial) | `N` | Turn-1 Pass (PRs / Cases) | Rework | Gross LOC | Net `test/src` | Grand Total Input (Parent + Workers/Audit) | Wall Time |
+| :--- | :---: | :---: | :---: | ---: | :---: | ---: | ---: |
+| **Orchestrator (`vanilla`)** | 3 | 3/9 (`92.3%`) | 2.00 | 3,784 | `3.96x` | 6.25M | 6,536s *(clean: 2,957s)* |
+| **Orchestrator + `agent-trunk`** | 3 | **9/9 (`100%`)** | **0.00** | **2,250** | **`2.04x`** | **7.44M** *(parent 4.60M)* | **1,786s (29.8 min)** |
+| **Orchestrator + `/swarm` (`vanilla`)** | 3 | **2/9 (`87.2%`)** | **2.67** | **7,221** | **`5.38x`** | **27.48M** *(parent 7.06M + workers 20.42M)* | **3,436s (57.3 min)** |
+| **Orchestrator + `/swarm` + `agent-trunk`** | 3 | **9/9 (`100%`)** | **0.00** | 3,022 | `2.97x` | **13.11M** *(parent 5.92M + workers/audit 7.19M)* | **2,001s (33.4 min)** |
+| **Fixed `Neon` + `/swarm` + `agent-trunk`** *(ctrl)* | 1 | **3/3 (`100%`)** | **0.00** | 3,168 | `3.74x` | 13.96M *(parent 5.91M + workers 8.06M)* | 2,568s (42.8 min) |
+
+- **Vanilla `/swarm` regressed across every metric** on sequential constrained work (`2/9` first-pass PRs, `5.38x` test bloat, `27.48M` total input, `57.3 min`), whereas adding `agent-trunk` restored **`9/9 (100%)` first-pass** while cutting gross LOC **`-58.1%`**, grand-total input **`-52.3%`**, and wall time **`-41.8%`**.
+- **18/18 PR exact handoff mechanism**: When `vanilla` Orchestrator stayed on `Neon` without handing off (6/9 PRs), **70.7% of worker steps burned `Neon`**; under `agent-trunk`, Stage 1 clarification triggered a clean `Neon -> Hydrogen` handoff on 9/9 PRs so **100% of `inherit` workers ran on `Hydrogen`** (plus autonomous `claude-opus-5-5-high` cross-vendor auditing in Trial 3 and the Neon control).
+- **Single `Orchestrator + agent-trunk` remains fastest, leanest, and cheapest** (`29.8 min`, `2.04x`, `7.44M` total input) for day-to-day sequential PRs.
+
+---
+
+## 5. Quickstart & Global-Config Isolation (`~/.gemini/` Collision Trap)
 
 ```bash
 npm ci
@@ -99,6 +118,7 @@ npm --prefix track-d run typecheck && npm --prefix track-d run lint && npm --pre
 
 # Run automated benchmarks via the unified entry point (dry-run preview)
 bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-dup --dry-run
+bash bench/run-bench.sh --host agy-swarm --suite suite-2 --trials 1 --clean-gemini-dup --dry-run
 ```
 
 > **Critical Finding — Asymmetric `~/.gemini/` Contamination Between Gemini CLI & Antigravity**:
@@ -109,7 +129,7 @@ bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-d
 
 ---
 
-## 5. Document & Tooling Index
+## 6. Document & Tooling Index
 
 ### Scenarios & Held-Out Rubrics
 - **Suite 1 — Greenfield Feature Growth**: [Prompts (EN)](./bench/sequence-v2/rough-sequence-v2.md) · [Prompts (日本語)](./bench/sequence-v2/rough-sequence-v2.ja.md) · [Simulated PO Card](./bench/sequence-v2/simulated-po.md)
@@ -119,6 +139,7 @@ bash bench/run-bench.sh --host agy-orchestrator --suite suite-2 --clean-gemini-d
 - **Study 1 — 3 Frontier Models on Suite 1 (54 PRs)**: [English](./bench/results-v2-cross-model.md) · [日本語](./bench/results-v2-cross-model.ja.md)
 - **Study 2 — Antigravity Orchestrator on Suite 1 (18 PRs)**: [English](./bench/results-v2-orchestrator.md) · [日本語](./bench/results-v2-orchestrator.ja.md)
 - **Study 2 — Suite 2 Migration & Harness Slimming (36 PRs)**: [English Combined](./bench/results-step2-economy-subtraction.md) · [日本語 (Pre-Slimming)](./bench/results-track-d-orchestrator-old-trunk.ja.md) · [日本語 (Slimming Comparison)](./bench/results-step2-economy-subtraction.ja.md)
+- **Study 3 — Antigravity Orchestrator vs. `/swarm` (Suite 2, 39 PRs)**: [English](./bench/results-track-d-swarm.md) · [日本語](./bench/results-track-d-swarm.ja.md)
 - **Supplementary / Calibration**: [Antigravity Cloud Live (Suite 1, 18 PRs)](./bench/results-v2-antigravity-live.md) · [Early Swarm Calibration (4 PRs)](./bench/results-antigravity-live.md)
 
 ### Runners, Parsers & Regression Gates

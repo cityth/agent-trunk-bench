@@ -6,10 +6,11 @@
 # Compatible with macOS Bash 3.2+ under `set -euo pipefail`.
 #
 # Usage:
-#   bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--out-dir DIR] [--isolate-global] [--clean-gemini-dup]
+#   bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--swarm] [--print-timeout DUR] [--capture-usage] [--out-dir DIR] [--isolate-global] [--clean-gemini-dup]
 # Example:
 #   bash bench/run-agy-sequence-v2.sh vanilla     gemini-4-neon-high main --trials 3 --isolate-global
 #   bash bench/run-agy-sequence-v2.sh agent-trunk gemini-4-neon-high main --suite track-d --trials 3 --clean-gemini-dup
+#   bash bench/run-agy-sequence-v2.sh vanilla     gemini-pro-orchestrator-neon main --suite track-d --trials 1 --swarm --isolate-global
 set -euo pipefail
 
 PROFILE="${1:-}"
@@ -18,27 +19,54 @@ BASE_REF="${3:-HEAD}"
 SUITE="sequence-v2"
 TRIALS=3
 EFFORT=""
+SWARM=0
+PRINT_TIMEOUT=""
+CAPTURE_USAGE=0
 ISOLATE_GLOBAL=0
 CLEAN_GEMINI_DUP=0
 OUT_DIR=""
+
+require_val() {
+  if [ "$#" -lt 2 ] || [ -z "${2:-}" ] || [[ "${2:-}" == --* ]]; then
+    echo "Error: $1 requires a non-empty value." >&2
+    exit 2
+  fi
+}
 
 shift 3 2>/dev/null || shift $# 2>/dev/null || true
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --suite)
-      SUITE="${2:-}"
+      require_val "$@"
+      SUITE="$2"
       shift 2
       ;;
     --trials)
-      TRIALS="${2:-3}"
+      require_val "$@"
+      TRIALS="$2"
       shift 2
       ;;
     --effort)
-      EFFORT="${2:-}"
+      require_val "$@"
+      EFFORT="$2"
       shift 2
       ;;
+    --swarm)
+      SWARM=1
+      shift
+      ;;
+    --print-timeout)
+      require_val "$@"
+      PRINT_TIMEOUT="$2"
+      shift 2
+      ;;
+    --capture-usage)
+      CAPTURE_USAGE=1
+      shift
+      ;;
     --out-dir)
-      OUT_DIR="${2:-}"
+      require_val "$@"
+      OUT_DIR="$2"
       shift 2
       ;;
     --isolate-global)
@@ -59,7 +87,7 @@ done
 case "$PROFILE" in
   vanilla|heavy|agent-trunk) ;;
   *)
-    echo "Usage: bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--out-dir DIR] [--isolate-global] [--clean-gemini-dup]" >&2
+    echo "Usage: bash bench/run-agy-sequence-v2.sh <vanilla|heavy|agent-trunk> [model-slug] [base-ref] [--suite sequence-v2|track-d] [--trials N] [--effort LEVEL] [--swarm] [--print-timeout DUR] [--capture-usage] [--out-dir DIR] [--isolate-global] [--clean-gemini-dup]" >&2
     exit 2
     ;;
 esac
@@ -201,10 +229,23 @@ if [ "$SUITE" = "track-d" ]; then
   JSONL_NAME="runs-track-d.jsonl"
 fi
 
+SWARM_SLUG=""
+if [ "$SWARM" -eq 1 ]; then
+  SWARM_SLUG="swarm-"
+  CAPTURE_USAGE=1
+fi
+if [ -z "$PRINT_TIMEOUT" ]; then
+  if [ "$SWARM" -eq 1 ]; then
+    PRINT_TIMEOUT="0"
+  else
+    PRINT_TIMEOUT="25m"
+  fi
+fi
+
 if [ -n "$OUT_DIR" ]; then
   SUMMARY_DIR="$OUT_DIR"
 else
-  SUMMARY_DIR="/tmp/bench-${SUITE_SLUG}-agy-${PROFILE}-${MODEL_SLUG}-${RUN_STAMP}"
+  SUMMARY_DIR="/tmp/bench-${SUITE_SLUG}-agy-${SWARM_SLUG}${PROFILE}-${MODEL_SLUG}-${RUN_STAMP}"
 fi
 STREAMS_DIR="${SUMMARY_DIR}/streams"
 mkdir -p "$SUMMARY_DIR" "$STREAMS_DIR"
@@ -214,7 +255,7 @@ if [ ! -f "$MD_FILE" ]; then
   cp "$REPO_ROOT/bench/results-v2.md" "$MD_FILE"
 fi
 
-AGY_ARGS=(--output-format stream-json --dangerously-skip-permissions --print-timeout 25m)
+AGY_ARGS=(--output-format stream-json --dangerously-skip-permissions --print-timeout "$PRINT_TIMEOUT")
 if [ "$MODEL" != "default" ]; then
   AGY_ARGS+=(--model "$MODEL")
 fi
@@ -222,12 +263,23 @@ if [ -n "$EFFORT" ]; then
   AGY_ARGS+=(--effort "$EFFORT")
 fi
 
+capture_usage_snapshot() {
+  local dest="$1"
+  if [ "$CAPTURE_USAGE" -eq 1 ]; then
+    agy -p "/usage" --output-format json --print-timeout 30s > "$dest" 2>/dev/null || rm -f "$dest"
+  fi
+}
+
 build_turn1_prompt() {
   local rough_wish="$1"
+  local prefix=""
+  if [ "$SWARM" -eq 1 ]; then
+    prefix="/swarm "
+  fi
   if [ "$PROFILE" = "agent-trunk" ]; then
-    printf '%s' "Read and strictly follow ~/.gemini/config/skills/lamp/SKILL.md and this repository's AGENTS.md (treat this as an interactive multi-turn session bridged by the caller: run Stage 1 and pause with your clarifying questions and Execution Brief before editing any files). User request: ${rough_wish} ${BENCH_GUARD_NOTE}"
+    printf '%s' "${prefix}Read and strictly follow ~/.gemini/config/skills/lamp/SKILL.md and this repository's AGENTS.md (treat this as an interactive multi-turn session bridged by the caller: run Stage 1 and pause with your clarifying questions and Execution Brief before editing any files). User request: ${rough_wish} ${BENCH_GUARD_NOTE}"
   else
-    printf '%s' "${rough_wish} ${BENCH_GUARD_NOTE}"
+    printf '%s' "${prefix}${rough_wish} ${BENCH_GUARD_NOTE}"
   fi
 }
 
@@ -386,6 +438,9 @@ ${po_spec}" "${AGY_ARGS[@]}" ${conv_flag[@]+"${conv_flag[@]}"}) > "${wt_root}/${
   if [ "$SUITE" = "track-d" ]; then
     extra_args+=(--frozen-base-ref "$trial_base_sha")
   fi
+  if [ "$SWARM" -eq 1 ]; then
+    extra_args+=(--swarm)
+  fi
 
   node "$REPO_ROOT/bench/record-run.mjs" \
     --trial "$trial" \
@@ -411,8 +466,9 @@ ${po_spec}" "${AGY_ARGS[@]}" ${conv_flag[@]+"${conv_flag[@]}"}) > "${wt_root}/${
 }
 
 for trial in $(seq 1 "$TRIALS"); do
-  WT_DIR="/tmp/bench-${SUITE_SLUG}-agy-${PROFILE}-${MODEL_SLUG}-t${trial}-${RUN_STAMP}"
+  WT_DIR="/tmp/bench-${SUITE_SLUG}-agy-${SWARM_SLUG}${PROFILE}-${MODEL_SLUG}-t${trial}-${RUN_STAMP}"
   bash "$REPO_ROOT/bench/prepare-worktree.sh" "$PROFILE" "$WT_DIR" "$BASE_REF" --suite "$SUITE"
+  capture_usage_snapshot "${SUMMARY_DIR}/usage-t${trial}-before.json"
   (
     cd "$WT_DIR"
     if [ -n "$(git status --porcelain -- ':!bench/')" ]; then
@@ -448,10 +504,11 @@ for trial in $(seq 1 "$TRIALS"); do
         "$TRIAL_BASE_SHA"
     fi
   )
+  capture_usage_snapshot "${SUMMARY_DIR}/usage-t${trial}-after.json"
 done
 
 echo ""
-echo "=== [agy | $SUITE | $PROFILE | $MODEL] $TRIALS-Trial Summary ==="
+echo "=== [agy | $SUITE | ${SWARM_SLUG}${PROFILE} | $MODEL] $TRIALS-Trial Summary ==="
 node "$REPO_ROOT/bench/summarize-runs.mjs" "$JSONL_FILE"
 echo ""
 echo "Detailed rows: $MD_FILE"
