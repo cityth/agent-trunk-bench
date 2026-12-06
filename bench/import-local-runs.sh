@@ -17,6 +17,10 @@
 #                             (default search: latest /tmp/bench-seqv2-step2-new-trunk/*/runs-v2.jsonl)
 #   --step2-track-d <jsonl>   JSONL for Suite 2 (Track D) Slimmed agent-trunk
 #                             (default search: latest /tmp/bench-track-d-step2-new-trunk/*/runs-track-d.jsonl)
+#   --swarm-track-d <jsonl>   Repeatable: import Suite 2 /swarm JSONL file(s), validating zero path leaks,
+#                             renumbering trials 1..N sequentially per (model, mode), and writing to dest-dir
+#   --swarm-only              Auto-discover all /tmp/bench-track-d-swarm-*/combined-runs-track-d.jsonl and
+#                             /tmp/bench-track-d-agy-swarm-*/runs-track-d.jsonl runs (skipping Step 1/2 imports)
 #   --dest-dir <dir>          Output directory for imported JSONL files (default: bench/)
 #   -h, --help                Show this help
 set -euo pipefail
@@ -31,13 +35,15 @@ STEP2_SUITE1=""
 EXPLICIT_SUITE1=0
 STEP2_TRACK_D=""
 EXPLICIT_STEP2_TD=0
+SWARM_ONLY=0
+SWARM_FILES=()
 
 usage() {
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 require_val() {
-  if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+  if [ "$#" -lt 2 ] || [ -z "${2:-}" ] || [[ "${2:-}" == --* ]]; then
     echo "Error: $1 requires a non-empty path." >&2
     exit 2
   fi
@@ -48,6 +54,8 @@ while [ "$#" -gt 0 ]; do
     --step1-track-d) require_val "$@"; STEP1_TRACK_D="$2"; EXPLICIT_STEP1=1; shift 2 ;;
     --step2-suite1)  require_val "$@"; STEP2_SUITE1="$2";  EXPLICIT_SUITE1=1; shift 2 ;;
     --step2-track-d) require_val "$@"; STEP2_TRACK_D="$2"; EXPLICIT_STEP2_TD=1; shift 2 ;;
+    --swarm-track-d) require_val "$@"; SWARM_FILES+=("$2"); shift 2 ;;
+    --swarm-only)    SWARM_ONLY=1; shift ;;
     --dest-dir)      require_val "$@"; DEST_DIR="$2"; shift 2 ;;
     -h|--help)       usage; exit 0 ;;
     *)
@@ -71,6 +79,12 @@ if [ "$EXPLICIT_STEP2_TD" -eq 1 ] && [ ! -f "$STEP2_TRACK_D" ]; then
   echo "Error: --step2-track-d file not found: $STEP2_TRACK_D" >&2
   exit 1
 fi
+for sf in ${SWARM_FILES[@]+"${SWARM_FILES[@]}"}; do
+  if [ ! -f "$sf" ]; then
+    echo "Error: --swarm-track-d file not found: $sf" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$DEST_DIR"
 
@@ -164,6 +178,127 @@ import_optional_mode() {
     exit "$rc"
   fi
 }
+
+import_swarm_track_d() {
+  local dest_dir="$1"
+  shift
+  node - "$dest_dir" "$@" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+
+const [destDir, ...srcFiles] = process.argv.slice(2);
+if (srcFiles.length === 0) {
+  console.error("Error: no Swarm JSONL source files provided.");
+  process.exit(1);
+}
+
+const groups = new Map();
+for (let fIdx = 0; fIdx < srcFiles.length; fIdx += 1) {
+  const src = srcFiles[fIdx];
+  const lines = fs.readFileSync(src, "utf8").split("\n").filter((l) => l.trim().length > 0);
+  if (lines.length === 0) continue;
+  for (let i = 0; i < lines.length; i += 1) {
+    const obj = JSON.parse(lines[i]);
+    const serialized = JSON.stringify(obj);
+    if (/\/Users\/|\/home\/|\/private\/tmp\//.test(serialized)) {
+      console.error(`Error: refusing to import ${src} line ${i + 1}: contains local filesystem path`);
+      process.exit(1);
+    }
+    if (obj.swarm !== true) {
+      console.error(`Error: refusing to import ${src} line ${i + 1}: record missing swarm:true`);
+      process.exit(1);
+    }
+    const model = String(obj.model || "unknown");
+    const mode = String(obj.mode || "unknown");
+    const gKey = `${model}\t${mode}`;
+    if (!groups.has(gKey)) {
+      groups.set(gKey, { model, mode, buckets: new Map(), bucketOrder: [] });
+    }
+    const g = groups.get(gKey);
+    const baseBucket = `${fIdx}\t${obj.trial ?? 1}`;
+    let occ = 0;
+    while (
+      g.buckets.has(`${baseBucket}\t${occ}`) &&
+      obj.task &&
+      g.buckets.get(`${baseBucket}\t${occ}`).some((existing) => existing.task === obj.task)
+    ) {
+      occ += 1;
+    }
+    const bKey = `${baseBucket}\t${occ}`;
+    if (!g.buckets.has(bKey)) {
+      g.buckets.set(bKey, []);
+      g.bucketOrder.push(bKey);
+    }
+    g.buckets.get(bKey).push(obj);
+  }
+}
+
+if (groups.size === 0) {
+  console.error("Error: zero Swarm records found across input files.");
+  process.exit(1);
+}
+
+const written = [];
+for (const { model, mode, buckets, bucketOrder } of groups.values()) {
+  const modelPrefix =
+    model === "gemini-pro-orchestrator-neon"
+      ? "orchestrator-neon"
+      : model.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-|-$/g, "");
+  const safeMode = mode.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-|-$/g, "");
+  const outPath = path.join(destDir, `${modelPrefix}-track-d-swarm-${safeMode}.jsonl`);
+  const outLines = [];
+  for (let tIdx = 0; tIdx < bucketOrder.length; tIdx += 1) {
+    const rows = buckets.get(bucketOrder[tIdx]);
+    for (const row of rows) {
+      outLines.push(JSON.stringify({ ...row, trial: tIdx + 1 }));
+    }
+  }
+  fs.writeFileSync(outPath, outLines.join("\n") + "\n", "utf8");
+  written.push(outPath);
+  console.log(`[import-swarm] Wrote ${outLines.length} records (${bucketOrder.length} trials) -> ${outPath}`);
+}
+NODE
+}
+
+if [ "$SWARM_ONLY" -eq 1 ] && [ "${#SWARM_FILES[@]}" -eq 0 ]; then
+  for cand in /tmp/bench-track-d-swarm-*/combined-runs-track-d.jsonl /tmp/bench-track-d-agy-swarm-*/runs-track-d.jsonl; do
+    if [ -s "$cand" ]; then
+      SWARM_FILES+=("$cand")
+    fi
+  done
+  if [ "${#SWARM_FILES[@]}" -eq 0 ]; then
+    echo "Error: no Suite 2 Swarm JSONL files found under /tmp/bench-track-d-*swarm-* (pass --swarm-track-d <path> explicitly)." >&2
+    exit 1
+  fi
+fi
+
+if [ "${#SWARM_FILES[@]}" -gt 0 ]; then
+  import_swarm_track_d "$DEST_DIR" "${SWARM_FILES[@]}"
+  IMPORTED=$((IMPORTED + 1))
+fi
+
+if [ "$SWARM_ONLY" -eq 1 ]; then
+  echo ""
+  echo "=== Suite 2 Summary (Standard vs. /swarm) ==="
+  SUMMARY_INPUTS=()
+  for base in "$BENCH_DIR/orchestrator-neon-track-d-vanilla.jsonl" "$BENCH_DIR/orchestrator-neon-track-d-slimmed.jsonl"; do
+    if [ -f "$base" ]; then
+      SUMMARY_INPUTS+=("$base")
+    fi
+  done
+  for swf in "$DEST_DIR"/*-track-d-swarm-*.jsonl; do
+    if [ -f "$swf" ]; then
+      SUMMARY_INPUTS+=("$swf")
+    fi
+  done
+  if [ "${#SUMMARY_INPUTS[@]}" -gt 0 ]; then
+    node "$BENCH_DIR/summarize-runs.mjs" "${SUMMARY_INPUTS[@]}"
+  fi
+  echo ""
+  echo "Done! Commit and push with:"
+  echo "  git add bench/*-track-d-swarm-*.jsonl && git commit -m 'data(bench): add Suite 2 /swarm raw JSONL logs' && git push"
+  exit 0
+fi
 
 if [ -n "$STEP1_TRACK_D" ] && [ -f "$STEP1_TRACK_D" ]; then
   step1_imported=0

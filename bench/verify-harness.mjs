@@ -391,6 +391,54 @@ try {
     }
   }
 
+  // 8. import-local-runs.sh: --swarm-only / --swarm-track-d trial renumbering & fail-closed path leak guard
+  {
+    const dest = path.join(tmpRoot, "dest-swarm");
+    const sw1 = path.join(tmpRoot, "swarm-run1.jsonl");
+    const sw2 = path.join(tmpRoot, "swarm-run2.jsonl");
+    const swLeaky = path.join(tmpRoot, "swarm-leaky.jsonl");
+    const mkRow = (mode, task, model = "gemini-pro-orchestrator-neon") => ({
+      trial: 1, task, mode, model, swarm: true,
+      inputTokens: 1000, outputTokens: 200, seconds: 30, reworkTurns: 0, reworkChurn: 0,
+      grossAddedLoc: 100, grossAddedBytes: 2048, srcAdded: 60, testAdded: 40, turn1Passed: 1, turn1Total: 1,
+    });
+    fs.writeFileSync(
+      sw1,
+      JSON.stringify(mkRow("vanilla", "track-d-pr1")) + "\n" +
+        JSON.stringify(mkRow("agent-trunk", "track-d-pr1")) + "\n",
+    );
+    fs.writeFileSync(
+      sw2,
+      JSON.stringify(mkRow("vanilla", "track-d-pr1")) + "\n" +
+        JSON.stringify(mkRow("agent-trunk", "track-d-pr1", "gemini-4-neon-high")) + "\n",
+    );
+    fs.writeFileSync(
+      swLeaky,
+      JSON.stringify({ ...mkRow("vanilla", "track-d-pr1"), leak: "/Users/alice/tmp" }) + "\n",
+    );
+
+    const resOk = runBash("bench/import-local-runs.sh", [
+      "--dest-dir", dest, "--swarm-only",
+      "--swarm-track-d", sw1, "--swarm-track-d", sw2,
+    ]);
+    assert.equal(resOk.status, 0, `Swarm import failed: ${resOk.stderr}`);
+    const vanRows = fs
+      .readFileSync(path.join(dest, "orchestrator-neon-track-d-swarm-vanilla.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    assert.deepEqual(vanRows.map((r) => r.trial), [1, 2], "Separate trial:1 files must be renumbered sequentially 1..N");
+    assert.ok(fs.existsSync(path.join(dest, "orchestrator-neon-track-d-swarm-agent-trunk.jsonl")));
+    assert.ok(fs.existsSync(path.join(dest, "gemini-4-neon-high-track-d-swarm-agent-trunk.jsonl")));
+
+    const resLeak = runBash("bench/import-local-runs.sh", [
+      "--dest-dir", path.join(tmpRoot, "dest-swarm-leak"), "--swarm-only",
+      "--swarm-track-d", swLeaky,
+    ]);
+    assert.equal(resLeak.status, 1, "Expected exit 1 on path leak in --swarm-track-d");
+    assert.match(resLeak.stderr, /contains local filesystem path/);
+  }
+
   console.log("verify-harness.mjs: ALL CLI isolation, flag-validation, Swarm parser, and import checks PASSED.");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
