@@ -35,7 +35,7 @@ const READ_TOOLS = new Set([
   "Glob",
 ]);
 
-const SUBAGENT_TOOL_RE = /(?:subagent|invoke_subagent|spawn_agent|task|agent_task|run_agent)/i;
+const SUBAGENT_TOOL_RE = /(?:subagent|invoke_subagent|spawn_agent|agent_task|run_agent|^task$)/i;
 
 function pickModelString(...candidates) {
   for (const val of candidates) {

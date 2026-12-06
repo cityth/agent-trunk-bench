@@ -15,11 +15,12 @@ if (files.length === 0) {
 }
 
 const records = [];
-for (const file of files) {
+for (let fileIdx = 0; fileIdx < files.length; fileIdx += 1) {
+  const file = files[fileIdx];
   const lines = readFileSync(file, "utf8").split("\n");
   for (const line of lines) {
     if (!line.trim()) continue;
-    records.push(JSON.parse(line));
+    records.push({ ...JSON.parse(line), __fileIdx: fileIdx });
   }
 }
 
@@ -47,7 +48,7 @@ function fmt(s, digits = 1, suffix = "") {
   return `${m}${suffix} (${lo}..${hi})`;
 }
 
-// Group cumulative 3-PR runs by (mode, model, swarm, trial) so standard vs /swarm JSONL files never collide
+// Group cumulative 3-PR runs by (mode, model, swarm, file, trial, repeat) so separate trial:1 files never merge
 const byGroup = new Map();
 for (const r of records) {
   const baseModel = r.model ?? "unknown";
@@ -55,8 +56,18 @@ for (const r of records) {
   const key = `${r.mode}\t${model}`;
   if (!byGroup.has(key)) byGroup.set(key, { mode: r.mode, model, trials: new Map() });
   const trialMap = byGroup.get(key).trials;
-  if (!trialMap.has(r.trial)) trialMap.set(r.trial, []);
-  trialMap.get(r.trial).push(r);
+  const baseTrialKey = `${r.__fileIdx}\t${r.trial ?? 1}`;
+  let occ = 0;
+  while (
+    trialMap.has(`${baseTrialKey}\t${occ}`) &&
+    r.task &&
+    trialMap.get(`${baseTrialKey}\t${occ}`).some((existing) => existing.task === r.task)
+  ) {
+    occ += 1;
+  }
+  const trialKey = `${baseTrialKey}\t${occ}`;
+  if (!trialMap.has(trialKey)) trialMap.set(trialKey, []);
+  trialMap.get(trialKey).push(r);
 }
 
 console.log("# Sequence v2 Multi-Trial Summary (Mean & Min..Max)\n");

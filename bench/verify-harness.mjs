@@ -245,6 +245,17 @@ try {
         },
       },
       {
+        event: "step_update",
+        step_update: {
+          conversation_id: parentConv,
+          step_index: 3,
+          state: "DONE",
+          step_type: "tool",
+          tool_name: "manage_task",
+          tool_info: { name: "manage_task", parameters: { Action: "list" }, output: "[]" },
+        },
+      },
+      {
         event: "result",
         result: { conversation_id: parentConv, duration_seconds: 10, usage: { input_tokens: 500, output_tokens: 100 } },
       },
@@ -278,7 +289,8 @@ try {
       assert.equal(parsedPlain.subagentCalls[0].outputTokens, 550);
       assert.equal(parsedPlain.subagentCalls[1].outputTokens, 150);
 
-      const synthJsonl = path.join(tmpRoot, "compare.jsonl");
+      const synthJsonlA = path.join(tmpRoot, "compare-a.jsonl");
+      const synthJsonlB = path.join(tmpRoot, "compare-b.jsonl");
       const baseRec = {
         trial: 1, task: "track-d-pr1", mode: "vanilla", model: "gemini-pro-orchestrator-neon",
         inputTokens: 1000, outputTokens: 200, seconds: 30, reworkTurns: 0, reworkChurn: 0,
@@ -290,11 +302,12 @@ try {
         swarmSummary: parsed.swarmSummary,
         subagentCalls: parsed.subagentCalls,
       };
-      fs.writeFileSync(synthJsonl, JSON.stringify(baseRec) + "\n" + JSON.stringify(swarmRec) + "\n");
-      const sumRes = spawnSync("node", [path.join(BENCH_DIR, "summarize-runs.mjs"), synthJsonl], { encoding: "utf8" });
+      fs.writeFileSync(synthJsonlA, JSON.stringify(baseRec) + "\n" + JSON.stringify(swarmRec) + "\n");
+      fs.writeFileSync(synthJsonlB, JSON.stringify(swarmRec) + "\n");
+      const sumRes = spawnSync("node", [path.join(BENCH_DIR, "summarize-runs.mjs"), synthJsonlA, synthJsonlB], { encoding: "utf8" });
       assert.equal(sumRes.status, 0, sumRes.stderr);
-      assert.match(sumRes.stdout, /`gemini-pro-orchestrator-neon`/);
-      assert.match(sumRes.stdout, /`gemini-pro-orchestrator-neon \(\+\/swarm\)`/);
+      assert.match(sumRes.stdout, /`gemini-pro-orchestrator-neon` \| 1 \|/);
+      assert.match(sumRes.stdout, /`gemini-pro-orchestrator-neon \(\+\/swarm\)` \| 2 \|/, "Separate trial:1 files must count as N=2, not sum into N=1");
       assert.match(sumRes.stdout, /## Swarm Worker Observed Model Breakdown/);
     } finally {
       if (prevBrain === undefined) delete process.env.AGY_BRAIN_DIR;
